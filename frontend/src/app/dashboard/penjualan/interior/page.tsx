@@ -33,6 +33,8 @@ type PenjualanSummary = {
   totalNilai: number;
   totalPpn: number;
   totalTagihan: number;
+  periodeDari?: string;
+  periodeSampai?: string;
 };
 
 const emptySummary: PenjualanSummary = { totalNilai: 0, totalPpn: 0, totalTagihan: 0 };
@@ -246,6 +248,7 @@ export default function PenjualanInteriorPage() {
               <Box><dt>PPN</dt><dd>{formatRupiah(summary.totalPpn)}</dd></Box>
               <Box><dt>Jumlah keseluruhan (DPP + PPN)</dt><dd>{formatRupiah(summary.totalTagihan)}</dd></Box>
             </Box>
+            {summary.periodeDari && summary.periodeSampai && <Typography variant="caption" color="text.secondary">Periode invoice: {formatDate(summary.periodeDari)} – {formatDate(summary.periodeSampai)}. Ringkasan memakai tanggal Invoice/Sub-Invoice, bukan tanggal proyek pada daftar.</Typography>}
           </Box>
           <Pagination count={totalPages} page={page} onChange={(_, v) => setPage(v)} color="primary" size="small" sx={{ '& .MuiPaginationItem-root': { borderRadius: '8px', fontWeight: 600 } }} />
         </Box>

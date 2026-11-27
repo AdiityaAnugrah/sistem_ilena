@@ -1,5 +1,7 @@
 const { models, route, invoke, respond } = require('../../../tests/financeFixture.cjs');
 const { Op } = require('sequelize');
+beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(new Date('2026-11-27T03:00:00Z')); });
+afterEach(() => { jest.useRealTimers(); });
 const sale = (id = 1) => ({ id, nama_customer: 'Customer', no_po: `PO-${id}`, nama_pt_npwp: 'PT Customer', status: 'ACTIVE', faktur: 'FAKTUR', is_test: 0,
   tanggal: '2026-11-01', pakai_ppn: 1, ppn_persen: 11, items: [{ id, qty: 10, harga_satuan: 100000, subtotal: 1000000 }] });
 const invoice = (p, extra = {}) => ({ id: p.id, penjualan_interior_id: p.id, tanggal: '2026-11-02', nomor_invoice: `INV-${p.id}`, penjualan: p, ...extra });
@@ -9,6 +11,52 @@ function fixture(projects) {
   m.PenjualanInterior.findAndCountAll = async () => ({ count: projects.length, rows: projects });
   return m;
 }
+
+test('default summary counts current-month documents only, not old project dates or previous/future invoices', async () => {
+  const p = { ...sale(), tanggal: '2025-01-01' }, m = fixture([p]);
+  m.InvoiceInterior.findAll = async () => [
+    invoice(p, { id: 1, tanggal: '2026-10-01', surat_jalan_interior_id: 1 }),
+    invoice(p, { id: 2, tanggal: '2026-11-02', surat_jalan_interior_id: 2 }),
+    invoice(p, { id: 3, tanggal: '2026-12-01', surat_jalan_interior_id: 3 }),
+    invoice(p, { id: 4, tanggal: '2026-11-28', surat_jalan_interior_id: 4 }),
+  ];
+  m.SuratJalanInterior.findAll = async () => [1, 2, 3, 4].map(id => ({ id, items: [{ qty_kirim: 1, item: p.items[0] }] }));
+  const res = await invoke(route('penjualanInterior', m), '/');
+  expect(res.summary).toMatchObject({ totalNilai: 100000, totalPpn: 11000, totalTagihan: 111000, periodeDari: '2026-11-01', periodeSampai: '2026-11-27' });
+});
+
+test('old project with issued current-month Sub-Invoice contributes despite project-date filter', async () => {
+  const p = { ...sale(), tanggal: '2025-01-01' }, m = fixture([p]); let metadata;
+  m.PenjualanInterior.findAll = async query => { metadata = query; return [p]; };
+  m.PenjualanInterior.findAndCountAll = async () => ({ count: 0, rows: [] });
+  m.ProformaInvoice.findAll = async () => [{ id: 1, penjualan_interior_id: 1, tanggal: '2026-11-02', nomor_sub_invoice: 'SUB-1', terms: '[{"tipe":"DP","persen":30}]', penjualan: p }];
+  const res = await invoke(route('penjualanInterior', m), '/', { tanggal_dari: '2026-11-01', tanggal_sampai: '2026-11-27' });
+  expect(res.summary.totalNilai).toBe(300000);
+  expect(metadata.where.tanggal).toBeUndefined();
+});
+
+test('current project registration and ordinary Proforma cannot pull an old invoice into this month', async () => {
+  const p = { ...sale(), tanggal: '2026-11-27' }, m = fixture([p]);
+  m.InvoiceInterior.findAll = async () => [invoice(p, { tanggal: '2026-10-10' })];
+  m.ProformaInvoice.findAll = async () => [{ id: 1, penjualan_interior_id: 1, tanggal: '2026-11-27', nomor_sub_invoice: null, total: 1110000, terms: '[{"tipe":"PELUNASAN_PENUH","persen":100}]', penjualan: p }];
+  const res = await invoke(route('penjualanInterior', m), '/');
+  expect(res.summary).toMatchObject({ totalNilai: 0, totalPpn: 0, totalTagihan: 0 });
+});
+
+test('previous-month Sub-Invoice is retained for deduplication but not added to current-month totals', async () => {
+  const p = sale(), m = fixture([p]);
+  m.ProformaInvoice.findAll = async () => [{ id: 1, penjualan_interior_id: 1, tanggal: '2026-10-01', nomor_sub_invoice: 'SUB-1', terms: '[{"tipe":"DP","persen":30}]', penjualan: p }];
+  m.InvoiceInterior.findAll = async () => [invoice(p)];
+  const res = await invoke(route('penjualanInterior', m), '/');
+  expect(res.summary).toMatchObject({ totalNilai: 700000, totalPpn: 77000, totalTagihan: 777000 });
+});
+
+test('custom historical document range is applied to net, tax and gross; single cutoff defaults to its month start', async () => {
+  const p = sale(), m = fixture([p]);
+  m.InvoiceInterior.findAll = async () => [invoice(p, { tanggal: '2026-10-10' })];
+  const res = await invoke(route('penjualanInterior', m), '/', { tanggal_sampai: '2026-10-31' });
+  expect(res.summary).toMatchObject({ totalNilai: 1000000, totalPpn: 110000, totalTagihan: 1110000, periodeDari: '2026-10-01', periodeSampai: '2026-10-31' });
+});
 
 test('taxed and untaxed invoice sales are separate net groups whose sum is the total across all pages', async () => {
   const projects = [sale(1), { ...sale(2), pakai_ppn: 0, faktur: 'NON_FAKTUR' }, sale(3)], m = fixture(projects);
@@ -85,7 +133,12 @@ test('existing project filters are preserved and matched IDs scope invoice query
   const result = await invoke(route('penjualanInterior', m), '/', q);
   expect(result.summary.totalNilai).toBe(1000000);
   expect(metadata.attributes).toEqual(['id']); expect(metadata.include).toBeUndefined();
-  expect(metadata.where).toEqual(pageQuery.where);
+  const expectedSummaryWhere = { ...pageQuery.where };
+  delete expectedSummaryWhere.tanggal;
+  expect(metadata.where).toEqual(expectedSummaryWhere);
+  expect(metadata.where[Op.or]).toEqual(pageQuery.where[Op.or]);
+  expect(metadata.where.tanggal).toBeUndefined();
+  expect(pageQuery.where.tanggal[Op.gte]).toBe('2026-11-01');
   expect(metadata.where[Op.or][2].nama_pt_npwp[Op.like]).toBe('%PT Customer%');
   expect(invoiceQuery.include[0].where[Op.and][0].id[Op.in]).toEqual([1]);
   expect(invoiceQuery.include[0].where.is_test).toBe(0);

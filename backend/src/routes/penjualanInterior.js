@@ -22,6 +22,7 @@ const { optionalCost, interiorTotal } = require('../utils/interiorCosts');
 const { returnedQuantities } = require('../utils/interiorLogistics');
 const { createInvoiceBasis } = require('../utils/invoiceBasis');
 const { financeDateRangeError } = require('../utils/financeDateRange');
+const { interiorInvoicePeriod } = require('../utils/interiorInvoicePeriod');
 const invoiceBasis = createInvoiceBasis(require('../models'));
 
 const router = express.Router();
@@ -175,6 +176,8 @@ router.get('/', authenticate, async (req, res) => {
     const { faktur, status, search, tanggal_dari, tanggal_sampai, page = 1, limit = 20 } = req.query;
     const dateError = financeDateRangeError({ from: tanggal_dari, to: tanggal_sampai });
     if (dateError) return res.status(400).json({ message: dateError });
+    const period = interiorInvoicePeriod({ from: tanggal_dari, to: tanggal_sampai });
+    if (period.error) return res.status(400).json({ message: period.error });
     const where = { is_test: req.user.role === 'TEST' ? 1 : 0 };
     if (faktur) where.faktur = faktur;
     if (status) where.status = status;
@@ -192,8 +195,10 @@ router.get('/', authenticate, async (req, res) => {
     }
 
     const offset = (parseInt(page) - 1) * parseInt(limit);
+    const summaryWhere = { ...where };
+    delete summaryWhere.tanggal;
     const summaryRows = await PenjualanInterior.findAll({
-      where,
+      where: summaryWhere,
       attributes: ['id'],
     });
     const saleIds = summaryRows.map(row => Number(row.id));
@@ -204,13 +209,14 @@ router.get('/', authenticate, async (req, res) => {
     let penjualanNonPpn = 0;
     if (saleIds.length) {
       const billed = await invoiceBasis.load({
-        source: 'INTERIOR', isTest: where.is_test, to: tanggal_sampai,
+        source: 'INTERIOR', isTest: where.is_test, to: period.to,
         scope: { saleIds }, withPayments: false,
       });
-      totalNilai = billed.documents.reduce((sum, document) => sum + document.net, 0);
-      totalPpn = billed.documents.reduce((sum, document) => sum + document.tax, 0);
-      totalTagihan = billed.documents.reduce((sum, document) => sum + document.gross, 0);
-      for (const document of billed.documents) {
+      const periodDocuments = billed.documents.filter(document => document.tanggal >= period.from && document.tanggal <= period.to);
+      totalNilai = periodDocuments.reduce((sum, document) => sum + document.net, 0);
+      totalPpn = periodDocuments.reduce((sum, document) => sum + document.tax, 0);
+      totalTagihan = periodDocuments.reduce((sum, document) => sum + document.gross, 0);
+      for (const document of periodDocuments) {
         if (Number(document.sale?.pakai_ppn) === 1 && Number(document.sale?.ppn_persen) > 0) penjualanPpn += document.net;
         else penjualanNonPpn += document.net;
       }
@@ -235,6 +241,8 @@ router.get('/', authenticate, async (req, res) => {
         totalTagihan: money(totalTagihan),
         penjualanPpn: money(penjualanPpn),
         penjualanNonPpn: money(penjualanNonPpn),
+        periodeDari: period.from,
+        periodeSampai: period.to,
       },
     });
   } catch (err) {
