@@ -1,3 +1,4 @@
+const { isNonFaktur, documentPresentation } = require('./documentIdentity');
 const PDFDocument = require('pdfkit');
 const dayjs = require('dayjs');
 require('dayjs/locale/id');
@@ -194,6 +195,7 @@ const generatePDFSuratJalan = (res, data) => {
 //  2. INVOICE
 // ─────────────────────────────────────────────────────────────────────────────
 const generatePDFInvoice = (res, data) => {
+  data = documentPresentation(data);
   const doc = new PDFDocument({ margin: 40, size: 'A4' });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition',
@@ -206,7 +208,7 @@ const generatePDFInvoice = (res, data) => {
   const bankInfo = isFaktur ? COMPANY.bank_faktur : COMPANY.bank_non_faktur;
 
   // Header kiri (company)
-  drawCompanyHeader(doc);
+  if (!isNonFaktur(penjualan)) drawCompanyHeader(doc);
 
   // Nomor & Tanggal (kanan atas)
   doc.font('Helvetica').fontSize(9.5).fillColor('#000')
@@ -388,6 +390,7 @@ const generatePDFSuratPengantar = (res, data) => {
 //  4. PROFORMA INVOICE (Interior)
 // ─────────────────────────────────────────────────────────────────────────────
 const generatePDFProforma = (res, data) => {
+  data = documentPresentation(data);
   const doc = new PDFDocument({ margin: 40, size: 'A4' });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition',
@@ -400,7 +403,7 @@ const generatePDFProforma = (res, data) => {
   const bankInfo = isFaktur ? COMPANY.bank_faktur : COMPANY.bank_non_faktur;
 
   // Header
-  drawCompanyHeader(doc);
+  if (!isNonFaktur(penjualan)) drawCompanyHeader(doc);
 
   // Nomor & Tanggal (kanan atas)
   doc.font('Helvetica').fontSize(9.5).fillColor('#000')

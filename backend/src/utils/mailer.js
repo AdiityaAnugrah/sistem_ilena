@@ -21,7 +21,7 @@ const COMPANY = {
   color: '#B91C1C',
 };
 
-function buildEmailBody({ tipeLabel, nomor, namaCustomer, tanggal, catatan }) {
+function buildEmailBody({ tipeLabel, nomor, namaCustomer, tanggal, catatan, unbranded = false }) {
   const tgl = tanggal
     ? new Date(tanggal).toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' })
     : '-';
@@ -49,12 +49,12 @@ function buildEmailBody({ tipeLabel, nomor, namaCustomer, tanggal, catatan }) {
               <table width="100%" cellpadding="0" cellspacing="0">
                 <tr>
                   <td style="vertical-align:middle;">
-                    ${LOGO_EXISTS
+                    ${!unbranded && LOGO_EXISTS
                       ? `<img src="cid:company_logo" alt="${COMPANY.name}" style="height:42px;width:auto;display:block;margin-bottom:8px;" />`
                       : ''
                     }
-                    <div style="font-size:14px;font-weight:700;color:#0f172a;letter-spacing:0.01em;">${COMPANY.name}</div>
-                    <div style="font-size:11px;color:#94a3b8;margin-top:2px;line-height:1.5;">${COMPANY.address}</div>
+                    ${unbranded ? '' : `<div style="font-size:14px;font-weight:700;color:#0f172a;letter-spacing:0.01em;">${COMPANY.name}</div>
+                    <div style="font-size:11px;color:#94a3b8;margin-top:2px;line-height:1.5;">${COMPANY.address}</div>`}
                   </td>
                   <td align="right" style="vertical-align:middle;padding-left:20px;white-space:nowrap;">
                     <div style="background:#B91C1C;border-radius:8px;padding:10px 18px;display:inline-block;text-align:center;">
@@ -83,7 +83,7 @@ function buildEmailBody({ tipeLabel, nomor, namaCustomer, tanggal, catatan }) {
               <p style="margin:0 0 6px;font-size:14px;color:#475569;line-height:1.9;">Dengan hormat,</p>
               <p style="margin:0 0 28px;font-size:14px;color:#475569;line-height:1.9;">
                 Bersama email ini, kami menyampaikan <strong style="color:#0f172a;">${tipeLabel}</strong> sebagai
-                dokumen resmi atas transaksi Anda bersama <strong style="color:#0f172a;">${COMPANY.name}</strong>.
+                dokumen resmi atas transaksi Anda${unbranded ? '' : ` bersama <strong style="color:#0f172a;">${COMPANY.name}</strong>`}.
                 Dokumen dimaksud terlampir dalam format PDF dan dapat Anda unduh melalui lampiran email ini.
               </p>
 
@@ -156,7 +156,7 @@ function buildEmailBody({ tipeLabel, nomor, namaCustomer, tanggal, catatan }) {
               </p>
 
               <p style="margin:0 0 3px;font-size:14px;color:#475569;">Hormat kami,</p>
-              <p style="margin:0;font-size:15px;font-weight:700;color:#0f172a;">${COMPANY.name}</p>
+              <p style="margin:0;font-size:15px;font-weight:700;color:#0f172a;">${unbranded ? 'Administrasi' : COMPANY.name}</p>
 
             </td>
           </tr>
@@ -164,8 +164,8 @@ function buildEmailBody({ tipeLabel, nomor, namaCustomer, tanggal, catatan }) {
           <!-- ── Footer ── -->
           <tr>
             <td style="background:#1e293b;padding:22px 32px 26px;border-radius:0 0 14px 14px;">
-              <div style="font-size:12px;font-weight:700;color:#f1f5f9;margin-bottom:4px;">${COMPANY.name}</div>
-              <div style="font-size:11px;color:#94a3b8;line-height:1.7;margin-bottom:14px;">${COMPANY.address}</div>
+              ${unbranded ? '' : `<div style="font-size:12px;font-weight:700;color:#f1f5f9;margin-bottom:4px;">${COMPANY.name}</div>
+              <div style="font-size:11px;color:#94a3b8;line-height:1.7;margin-bottom:14px;">${COMPANY.address}</div>`}
               <div style="border-top:1px solid #334155;padding-top:12px;">
                 <span style="font-size:10px;color:#64748b;">Email ini dikirim secara otomatis oleh sistem. Mohon tidak membalas email ini langsung.</span>
               </div>
@@ -180,11 +180,11 @@ function buildEmailBody({ tipeLabel, nomor, namaCustomer, tanggal, catatan }) {
 </html>`;
 }
 
-async function sendDocumentEmail({ to, subject, tipeLabel, nomor, namaCustomer, tanggal, catatan, pdfBuffer, pdfFilename }) {
-  const html = buildEmailBody({ tipeLabel, nomor, namaCustomer, tanggal, catatan });
+async function sendDocumentEmail({ to, subject, tipeLabel, nomor, namaCustomer, tanggal, catatan, pdfBuffer, pdfFilename, unbranded = false }) {
+  const html = buildEmailBody({ tipeLabel, nomor, namaCustomer, tanggal, catatan, unbranded });
 
   const attachments = [];
-  if (LOGO_EXISTS) {
+  if (LOGO_EXISTS && !unbranded) {
     attachments.push({
       filename: 'logo.jpg',
       path: LOGO_PATH,

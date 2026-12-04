@@ -1,3 +1,4 @@
+const { isNonFaktur, documentPresentation } = require('./documentIdentity');
 const { interiorTerm } = require('./interiorTerm');
 const { interiorItemAmounts, interiorGoodsAmounts, interiorTermAmounts } = require('./interiorVat');
 const { interiorCosts } = require('./interiorCosts');
@@ -1303,6 +1304,8 @@ function interiorCostRows(costs, labelColspan = 5) {
 }
 
 const generateHTMLInvoice = (inv) => {
+  inv = documentPresentation(inv);
+  const hideIdentity = isNonFaktur(inv.penjualan);
   const penjualan = inv.penjualan || {};
   const items = penjualan.items || [];
   const suratJalans = penjualan.suratJalans || [];
@@ -1391,7 +1394,7 @@ const generateHTMLInvoice = (inv) => {
 <head>
     <meta charset="UTF-8">
     <meta content="width=device-width, initial-scale=1" name="viewport">
-    <title>Surat Invoice - ${inv.nomor_invoice} | Ilena Furniture</title>
+    <title>Surat Invoice - ${inv.nomor_invoice}${hideIdentity ? '' : ' | Ilena Furniture'}</title>
 
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.1/dist/css/bootstrap.min.css" rel="stylesheet" crossorigin="anonymous">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
@@ -1462,7 +1465,7 @@ const generateHTMLInvoice = (inv) => {
     <div class="page">
         ${lunasWatermark}
         ${enableSignature ? SIG_OVERLAY_HTML : ''}
-        <!-- Header perusahaan -->
+${hideIdentity ? '' : `        <!-- Header perusahaan -->
         <div class="d-flex gap-4 justify-content-start mb-4">
             <div><img src="${LOGO_CBM}" alt="Logo" width="70" height="40"></div>
             <div class="d-flex flex-column justify-content-center gap-1">
@@ -1473,7 +1476,7 @@ const generateHTMLInvoice = (inv) => {
             </div>
         </div>
         
-        <!-- Nomor & tanggal -->
+`}        <!-- Nomor & tanggal -->
         <div class="d-flex">
             <div style="flex:1;"></div>
             <div class="d-flex gap-2 justify-content-end">
@@ -1593,6 +1596,8 @@ const generateHTMLInvoice = (inv) => {
 };
 
 const generateHTMLProforma = (inv) => {
+  inv = documentPresentation(inv);
+  const hideIdentity = isNonFaktur(inv.penjualan);
   const penjualan = inv.penjualan || {};
   const items = penjualan.items || [];
   const pembayarans = penjualan.pembayarans || [];
@@ -1765,7 +1770,7 @@ const generateHTMLProforma = (inv) => {
 <head>
     <meta charset="UTF-8">
     <meta content="width=device-width, initial-scale=1" name="viewport">
-    <title>Proforma Invoice - ${inv.nomor_proforma} | Ilena Furniture</title>
+    <title>Proforma Invoice - ${inv.nomor_proforma}${hideIdentity ? '' : ' | Ilena Furniture'}</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.1/dist/css/bootstrap.min.css" rel="stylesheet" crossorigin="anonymous">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -1803,7 +1808,7 @@ const generateHTMLProforma = (inv) => {
     <div class="page">
         ${SIG_OVERLAY_HTML}
 
-        <!-- Header perusahaan -->
+${hideIdentity ? '' : `        <!-- Header perusahaan -->
         <div class="d-flex gap-4 justify-content-start mb-4">
             <div><img src="${LOGO_CBM}" alt="Logo" width="70" height="40"></div>
             <div class="d-flex flex-column justify-content-center gap-1">
@@ -1812,7 +1817,7 @@ const generateHTMLProforma = (inv) => {
             </div>
         </div>
 
-        <!-- Nomor & tanggal -->
+`}        <!-- Nomor & tanggal -->
         <div class="d-flex">
             <div style="flex:1;"></div>
             <div class="d-flex gap-2 justify-content-end">
@@ -1904,6 +1909,8 @@ const generateHTMLProforma = (inv) => {
 };
 
 const generateHTMLSubInvoice = (inv, sjNomors = []) => {
+  inv = documentPresentation(inv);
+  const hideIdentity = isNonFaktur(inv.penjualan);
   const penjualan = inv.penjualan || {};
   const items = penjualan.items || [];
 
@@ -1986,7 +1993,7 @@ const generateHTMLSubInvoice = (inv, sjNomors = []) => {
 <head>
     <meta charset="UTF-8">
     <meta content="width=device-width, initial-scale=1" name="viewport">
-    <title>Sub Invoice - ${inv.nomor_sub_invoice || inv.nomor_proforma} | Ilena Furniture</title>
+    <title>Sub Invoice - ${inv.nomor_sub_invoice || inv.nomor_proforma}${hideIdentity ? '' : ' | Ilena Furniture'}</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.1/dist/css/bootstrap.min.css" rel="stylesheet" crossorigin="anonymous">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -2024,7 +2031,7 @@ const generateHTMLSubInvoice = (inv, sjNomors = []) => {
     <div class="page">
         ${SIG_OVERLAY_HTML}
 
-        <!-- Header perusahaan -->
+${hideIdentity ? '' : `        <!-- Header perusahaan -->
         <div class="d-flex gap-4 justify-content-start mb-4">
             <div><img src="${LOGO_CBM}" alt="Logo" width="70" height="40"></div>
             <div class="d-flex flex-column justify-content-center gap-1">
@@ -2033,7 +2040,7 @@ const generateHTMLSubInvoice = (inv, sjNomors = []) => {
             </div>
         </div>
 
-        <!-- Nomor & tanggal -->
+`}        <!-- Nomor & tanggal -->
         <div class="d-flex">
             <div style="flex:1;"></div>
             <div class="d-flex gap-2 justify-content-end">

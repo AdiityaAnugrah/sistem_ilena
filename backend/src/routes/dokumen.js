@@ -1,3 +1,4 @@
+const { isNonFaktur, documentNumber } = require('../utils/documentIdentity');
 const express = require('express');
 const { Op } = require('sequelize');
 const { interiorInvoiceTax } = require('../utils/interiorVat');
@@ -150,7 +151,7 @@ async function fetchInvoiceOnline(id) {
   const penjualan = normalizeOnlinePenjualan(await attachBarangOnline(inv.penjualan));
   return {
     html: generateHTMLInvoice({ ...inv.toJSON(), enable_signature: true, online_document: true, ppn_persen: 0, penjualan }),
-    nomor: inv.nomor_invoice,
+    nomor: documentNumber(inv.nomor_invoice, inv.penjualan), unbranded: isNonFaktur(inv.penjualan),
     tanggal: inv.tanggal,
     nama: penjualan.nama_penerima,
   };
@@ -249,7 +250,7 @@ async function fetchInvoice(id) {
   if (!inv) return null;
   const data = inv.toJSON();
   if (data.penjualan) data.penjualan.items = applyReturs(data.penjualan.items || [], data.penjualan.returs || []);
-  return { html: generateHTMLInvoice(data), nomor: inv.nomor_invoice, tanggal: inv.tanggal, nama: inv.penjualan?.nama_penerima };
+  return { html: generateHTMLInvoice(data), nomor: documentNumber(inv.nomor_invoice, inv.penjualan), unbranded: isNonFaktur(inv.penjualan), tanggal: inv.tanggal, nama: inv.penjualan?.nama_penerima };
 }
 
 // GET /api/dokumen/invoice/:id/print
@@ -272,7 +273,7 @@ router.post('/invoice/:id/email', authenticate, async (req, res) => {
     const doc = await fetchInvoice(req.params.id);
     if (!doc) return res.status(404).json({ message: 'Invoice tidak ditemukan' });
     const pdf = await htmlToPdf(doc.html);
-    await sendDocumentEmail({ to: email, subject: `Invoice - ${doc.nomor}`, tipeLabel: 'Invoice', nomor: doc.nomor, namaCustomer: doc.nama, tanggal: doc.tanggal, pdfBuffer: pdf, pdfFilename: `Invoice_${doc.nomor.replace(/\//g, '-')}.pdf` });
+    await sendDocumentEmail({ to: email, subject: `Invoice - ${doc.nomor}`, tipeLabel: 'Invoice', nomor: doc.nomor, unbranded: doc.unbranded, namaCustomer: doc.nama, tanggal: doc.tanggal, pdfBuffer: pdf, pdfFilename: `Invoice_${doc.nomor.replace(/\//g, '-')}.pdf` });
     return res.json({ message: 'Email berhasil dikirim' });
   } catch (err) {
     return res.status(500).json({ message: 'Gagal mengirim email', error: err.message });
@@ -414,7 +415,7 @@ async function fetchProforma(id) {
     prevTerms.forEach(t => { const tipe = t.tipe || 'DP'; priorTermsByTipe[tipe] = (priorTermsByTipe[tipe] || 0) + 1; });
   });
   data.priorTermsByTipe = priorTermsByTipe;
-  return { html: generateHTMLProforma(data), nomor: proforma.nomor_proforma, tanggal: proforma.tanggal, nama: proforma.penjualan?.nama_customer };
+  return { html: generateHTMLProforma(data), nomor: documentNumber(proforma.nomor_proforma, data.penjualan), unbranded: isNonFaktur(data.penjualan), tanggal: proforma.tanggal, nama: proforma.penjualan?.nama_customer };
 }
 
 // GET /api/dokumen/proforma/:id/print
@@ -437,7 +438,7 @@ router.post('/proforma/:id/email', authenticate, async (req, res) => {
     const doc = await fetchProforma(req.params.id);
     if (!doc) return res.status(404).json({ message: 'Proforma tidak ditemukan' });
     const pdf = await htmlToPdf(doc.html);
-    await sendDocumentEmail({ to: email, subject: `Proforma Invoice - ${doc.nomor}`, tipeLabel: 'Proforma Invoice', nomor: doc.nomor, namaCustomer: doc.nama, tanggal: doc.tanggal, pdfBuffer: pdf, pdfFilename: `Proforma_${doc.nomor.replace(/\//g, '-')}.pdf` });
+    await sendDocumentEmail({ to: email, subject: `Proforma Invoice - ${doc.nomor}`, tipeLabel: 'Proforma Invoice', nomor: doc.nomor, unbranded: doc.unbranded, namaCustomer: doc.nama, tanggal: doc.tanggal, pdfBuffer: pdf, pdfFilename: `Proforma_${doc.nomor.replace(/\//g, '-')}.pdf` });
     return res.json({ message: 'Email berhasil dikirim' });
   } catch (err) {
     return res.status(500).json({ message: 'Gagal mengirim email', error: err.message });
@@ -480,7 +481,7 @@ async function fetchSubInvoice(id) {
     } catch { /* ignore */ }
   }
 
-  return { html: generateHTMLSubInvoice(data, sjNomors), nomor: data.nomor_sub_invoice, tanggal: data.tanggal, jatuh_tempo: data.jatuh_tempo, nama: data.penjualan?.nama_customer };
+  return { html: generateHTMLSubInvoice(data, sjNomors), nomor: documentNumber(data.nomor_sub_invoice, data.penjualan), unbranded: isNonFaktur(data.penjualan), tanggal: data.tanggal, jatuh_tempo: data.jatuh_tempo, nama: data.penjualan?.nama_customer };
 }
 
 // PUT /api/dokumen/proforma/:id/sub-invoice/surat-jalan — simpan SJ IDs untuk sub invoice
@@ -527,7 +528,7 @@ router.post('/proforma/:id/sub-invoice/email', authenticate, async (req, res) =>
     const doc = await fetchSubInvoice(req.params.id);
     if (!doc) return res.status(404).json({ message: 'Sub Invoice tidak ditemukan' });
     const pdf = await htmlToPdf(doc.html);
-    await sendDocumentEmail({ to: email, subject: `Invoice - ${doc.nomor}`, tipeLabel: 'Invoice', nomor: doc.nomor, namaCustomer: doc.nama, tanggal: doc.tanggal, pdfBuffer: pdf, pdfFilename: `Invoice_${doc.nomor.replace(/\//g, '-')}.pdf` });
+    await sendDocumentEmail({ to: email, subject: `Invoice - ${doc.nomor}`, tipeLabel: 'Invoice', nomor: doc.nomor, unbranded: doc.unbranded, namaCustomer: doc.nama, tanggal: doc.tanggal, pdfBuffer: pdf, pdfFilename: `Invoice_${doc.nomor.replace(/\//g, '-')}.pdf` });
     return res.json({ message: 'Email berhasil dikirim' });
   } catch (err) {
     return res.status(500).json({ message: 'Gagal mengirim email', error: err.message });
@@ -831,7 +832,8 @@ router.post('/invoice-interior/:id/email', authenticate, async (req, res) => {
     const normalized = { nomor_invoice: data.nomor_invoice, tanggal: data.tanggal, jatuh_tempo: data.jatuh_tempo, catatan: data.catatan, ppn_persen: 0, interior_tax: tax, penjualan: { biaya_assembly: costs.biaya_assembly, biaya_kirim: costs.biaya_kirim, nama_penerima: data.penjualan.nama_customer, nama_npwp: data.penjualan.nama_pt_npwp, pengirim_detail: data.penjualan.alamat_detail, pengirimProvinsi: data.penjualan.alamatProvinsi, pengirimKabupaten: data.penjualan.alamatKabupaten, pengirimKecamatan: data.penjualan.alamatKecamatan, pengirimKelurahan: data.penjualan.alamatKelurahan, pengirim_kode_pos: data.penjualan.alamat_kode_pos, no_po: data.penjualan.no_po, no_npwp: data.penjualan.no_npwp, faktur: data.penjualan.faktur, suratJalans: suratJalans.map(sj => ({ nomor_surat: sj.nomor_surat })), items: invoiceItems } };
     const html = generateHTMLInvoice(normalized);
     const pdf = await htmlToPdf(html);
-    await sendDocumentEmail({ to: email, subject: `Invoice - ${data.nomor_invoice}`, tipeLabel: 'Invoice', nomor: data.nomor_invoice, namaCustomer: data.penjualan?.nama_customer, tanggal: data.tanggal, pdfBuffer: pdf, pdfFilename: `Invoice_${data.nomor_invoice.replace(/\//g, '-')}.pdf` });
+    const nomor = documentNumber(data.nomor_invoice, data.penjualan);
+    await sendDocumentEmail({ to: email, subject: `Invoice - ${nomor}`, tipeLabel: 'Invoice', nomor, unbranded: isNonFaktur(data.penjualan), namaCustomer: data.penjualan?.nama_customer, tanggal: data.tanggal, pdfBuffer: pdf, pdfFilename: `Invoice_${nomor.replace(/\//g, '-')}.pdf` });
     return res.json({ message: 'Email berhasil dikirim' });
   } catch (err) {
     return res.status(500).json({ message: 'Gagal mengirim email', error: err.message });
