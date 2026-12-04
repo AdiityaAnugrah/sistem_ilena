@@ -70,4 +70,4 @@ async function buildEffectiveInteriorInvoices(invoices = [], proformas = [], get
   return result;
 }
 
-module.exports = { buildEffectiveInteriorInvoices };
+module.exports = { buildEffectiveInteriorInvoices, subInvoiceTerms };

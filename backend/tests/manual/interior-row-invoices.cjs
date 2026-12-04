@@ -27,7 +27,7 @@ async function check() {
   assert.equal(new Set([...first.body.data, ...second.body.data].map(row => row.id)).size, 26);
   assert.ok(second.body.data.every(row => row.penjualanId === 42));
   const dec = await call('42', { tanggal_dari: '2025-12-01', tanggal_sampai: '2025-12-31' });
-  assert.equal(dec.body.jumlahDokumen, 25); assert.equal(dec.body.totalDpp, 2500); assert.equal(dec.body.totalPpn, 275);
+  assert.equal(dec.body.jumlahDokumen, 26); assert.equal(dec.body.jumlahDokumenDalamPeriode, 25); assert.equal(dec.body.totalDpp, 2500); assert.equal(dec.body.totalPpn, 275);
   assert.equal((await call('999', { semua_periode: '1' })).code, 404);
   assert.equal((await call('42', { semua_periode: '1' }, 'TEST')).code, 404); assert.equal(scope.is_test, 1);
   for (const query of [{ page: '0' }, { page: 'x' }, { semua_periode: 'bad' }, { semua_periode: '1', tanggal_dari: '2025-01-01' }, { tanggal_dari: 'bad' }]) assert.equal((await call('42', query)).code, 400);

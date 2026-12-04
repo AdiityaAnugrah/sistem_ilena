@@ -305,22 +305,30 @@ router.get('/:id/rincian-invoice', authenticate, async (req, res) => {
     const isTest = req.user.role === 'TEST' ? 1 : 0;
     const sale = await PenjualanInterior.findOne({ where: { id, is_test: isTest }, attributes: ['id'] });
     if (!sale) return res.status(404).json({ message: 'Penjualan tidak ditemukan' });
-    const billed = await invoiceBasis.load({ source: 'INTERIOR', isTest, to: period.to, scope: { saleIds: [id] }, withPayments: false });
+    const billed = await invoiceBasis.load({ source: 'INTERIOR', isTest, scope: { saleIds: [id] }, withPayments: false, includeInteriorHistory: true });
     const documents = billed.documents.filter(document => document.saleId === id && (!period.from || document.tanggal >= period.from) && (!period.to || document.tanggal <= period.to));
-    documents.sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.id.localeCompare(b.id));
-    const pages = Math.max(1, Math.ceil(documents.length / 20));
+    const history = billed.interiorHistory.filter(document => document.saleId === id);
+    history.sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.id.localeCompare(b.id));
+    const recognized = new Map(documents.map(document => [document.id, document]));
+    const pages = Math.max(1, Math.ceil(history.length / 20));
     const currentPage = Math.min(Number(page), pages);
     return res.json({
       penjualanId: id, periodeDari: period.from, periodeSampai: period.to, periodeSemua: allPeriods,
-      jumlahDokumen: documents.length, halaman: currentPage, totalHalaman: pages,
+      jumlahDokumen: history.length, jumlahDokumenDalamPeriode: history.filter(document => (!period.from || document.tanggal >= period.from) && (!period.to || document.tanggal <= period.to)).length,
+      jumlahDokumenDiakui: documents.length, riwayatSemua: true, halaman: currentPage, totalHalaman: pages,
       totalDpp: money(documents.reduce((sum, document) => sum + document.net, 0)),
       totalPpn: money(documents.reduce((sum, document) => sum + document.tax, 0)),
       totalTagihan: money(documents.reduce((sum, document) => sum + document.gross, 0)),
-      data: documents.slice((currentPage - 1) * 20, currentPage * 20).map(document => ({
+      data: history.slice((currentPage - 1) * 20, currentPage * 20).map(document => {
+        const value = recognized.get(document.id);
+        const inPeriod = (!period.from || document.tanggal >= period.from) && (!period.to || document.tanggal <= period.to);
+        return {
         id: document.id, penjualanId: document.saleId, tanggal: document.tanggal,
         nomor: document.referensi, jenis: document.raw?.documentType === 'SUB_INVOICE' ? 'Sub-Invoice' : 'Invoice',
-        dpp: money(document.net), ppn: money(document.tax), total: money(document.gross),
-      })),
+        dpp: document.nominalValid ? money(document.net) : null, ppn: document.nominalValid ? money(document.tax) : null, total: document.nominalValid ? money(document.gross) : null,
+        dppDiakui: money(value?.net), ppnDiakui: money(value?.tax), totalDiakui: money(value?.gross),
+        statusPerhitungan: !document.nominalValid ? 'PERLU_DIPERIKSA' : !inPeriod ? 'DILUAR_PERIODE' : value ? 'DIHITUNG' : 'SUDAH_TERWAKILI',
+      }; }),
     });
   } catch (err) {
     return res.status(500).json({ message: 'Gagal memuat rincian invoice', error: err.message });

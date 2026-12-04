@@ -1,7 +1,7 @@
 const { Op } = require('sequelize');
 const { selectLatestBySale } = require('./financialDocuments');
 const { createInteriorFinance } = require('./interiorFinance');
-const { buildEffectiveInteriorInvoices } = require('./interiorReceivables');
+const { buildEffectiveInteriorInvoices, subInvoiceTerms } = require('./interiorReceivables');
 const { buildOnlineJournal } = require('./onlineJournal');
 const { searchInteriorProjects } = require('./interiorLedgerScope');
 const money = value => Math.round(Number(value || 0));
@@ -52,8 +52,9 @@ function allocate(documents, payments, credits) {
 
 function createInvoiceBasis(models) {
   const finance = createInteriorFinance(models);
-  async function load({ source = '', isTest = 0, to = '', scope = {}, withPayments = true } = {}) {
+  async function load({ source = '', isTest = 0, to = '', scope = {}, withPayments = true, includeInteriorHistory = false } = {}) {
     const documents = [], payments = [], credits = [], onlineEntries = [], onlineJournal = [];
+    const interiorHistory = [];
     const documentWhere = to ? { tanggal: { [Op.lte]: to } } : {};
     const sources = ['OFFLINE', 'INTERIOR', 'ONLINE'].filter(value => !source || value === source);
     for (const sumber of sources) {
@@ -116,7 +117,24 @@ function createInvoiceBasis(models) {
       let effective;
       if (sumber === 'INTERIOR') {
         const amount = await finance.prepareInvoiceAmounts(cutoffInvoices);
-        effective = await buildEffectiveInteriorInvoices(cutoffInvoices, subs.filter(row => !to || row.tanggal <= to), amount);
+        const selectedSubs = subs.filter(row => !to || row.tanggal <= to);
+        const cachedAmounts = new Map();
+        if (includeInteriorHistory) {
+          for (const row of cutoffInvoices) {
+            const value = await amount(row);
+            cachedAmounts.set(Number(row.id), value);
+            interiorHistory.push({ ...normalize(plain(row), `INVOICE-${row.id}`, { net: value.subtotal, tax: value.ppn, gross: value.total }, `Invoice Interior ${row.nomor_invoice}`), nominalValid: true });
+          }
+          for (const row of selectedSubs) {
+            const doc = plain(row);
+            if (!String(doc.nomor_sub_invoice || '').trim()) continue;
+            const terms = subInvoiceTerms(doc);
+            const value = terms.reduce((sum, term) => ({ net: sum.net + term.subtotal, tax: sum.tax + term.ppn, gross: sum.gross + term.total }), { net: 0, tax: 0, gross: 0 });
+            const normalized = normalize({ ...doc, documentType: 'SUB_INVOICE', nomor_invoice: doc.nomor_sub_invoice }, `INVOICE-SUB-${doc.id}`, value, `Sub-Invoice Interior ${doc.nomor_sub_invoice}`);
+            interiorHistory.push({ ...normalized, net: terms.length ? value.net : null, tax: terms.length ? value.tax : null, gross: terms.length ? value.gross : null, nominalValid: terms.length > 0 });
+          }
+        }
+        effective = await buildEffectiveInteriorInvoices(cutoffInvoices, selectedSubs, includeInteriorHistory ? row => cachedAmounts.get(Number(row.id)) : amount);
       } else effective = selectLatestBySale(cutoffInvoices, 'penjualan_offline_id');
       const sourceDocuments = [];
       for (const invoice of effective) {
@@ -154,7 +172,7 @@ function createInvoiceBasis(models) {
     }
     const allocation = allocate(documents.filter(row => row.sumber !== 'ONLINE'), payments, credits.filter(row => row.sumber !== 'ONLINE'));
     const entries = [...allocation.entries, ...onlineEntries].sort((a, b) => String(a.tanggal).localeCompare(String(b.tanggal)) || String(a.id).localeCompare(String(b.id)));
-    return { documents, credits, entries, journal: [...allocation.journal, ...onlineJournal], balances: allocation.balances };
+    return { documents, credits, entries, journal: [...allocation.journal, ...onlineJournal], balances: allocation.balances, ...(includeInteriorHistory ? { interiorHistory } : {}) };
   }
   return { load };
 }
