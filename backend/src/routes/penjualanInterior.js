@@ -291,6 +291,42 @@ router.get('/', authenticate, async (req, res) => {
   }
 });
 
+router.get('/:id/rincian-invoice', authenticate, async (req, res) => {
+  try {
+    const { semua_periode = '0', tanggal_dari, tanggal_sampai, page = '1' } = req.query;
+    const id = Number(req.params.id);
+    if (!/^\d+$/.test(req.params.id) || !Number.isSafeInteger(id) || id < 1) return res.status(400).json({ message: 'ID penjualan tidak valid' });
+    if (!/^\d+$/.test(String(page)) || !Number.isSafeInteger(Number(page)) || Number(page) < 1) return res.status(400).json({ message: 'Halaman rincian invoice tidak valid' });
+    if (!['0', '1'].includes(semua_periode)) return res.status(400).json({ message: 'Pilihan periode tidak valid' });
+    const allPeriods = semua_periode === '1';
+    if (allPeriods && (tanggal_dari || tanggal_sampai)) return res.status(400).json({ message: 'Kosongkan tanggal untuk memilih semua periode' });
+    const period = allPeriods ? { from: '', to: '', error: '' } : interiorInvoicePeriod({ from: tanggal_dari, to: tanggal_sampai });
+    if (period.error) return res.status(400).json({ message: period.error });
+    const isTest = req.user.role === 'TEST' ? 1 : 0;
+    const sale = await PenjualanInterior.findOne({ where: { id, is_test: isTest }, attributes: ['id'] });
+    if (!sale) return res.status(404).json({ message: 'Penjualan tidak ditemukan' });
+    const billed = await invoiceBasis.load({ source: 'INTERIOR', isTest, to: period.to, scope: { saleIds: [id] }, withPayments: false });
+    const documents = billed.documents.filter(document => document.saleId === id && (!period.from || document.tanggal >= period.from) && (!period.to || document.tanggal <= period.to));
+    documents.sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.id.localeCompare(b.id));
+    const pages = Math.max(1, Math.ceil(documents.length / 20));
+    const currentPage = Math.min(Number(page), pages);
+    return res.json({
+      penjualanId: id, periodeDari: period.from, periodeSampai: period.to, periodeSemua: allPeriods,
+      jumlahDokumen: documents.length, halaman: currentPage, totalHalaman: pages,
+      totalDpp: money(documents.reduce((sum, document) => sum + document.net, 0)),
+      totalPpn: money(documents.reduce((sum, document) => sum + document.tax, 0)),
+      totalTagihan: money(documents.reduce((sum, document) => sum + document.gross, 0)),
+      data: documents.slice((currentPage - 1) * 20, currentPage * 20).map(document => ({
+        id: document.id, penjualanId: document.saleId, tanggal: document.tanggal,
+        nomor: document.referensi, jenis: document.raw?.documentType === 'SUB_INVOICE' ? 'Sub-Invoice' : 'Invoice',
+        dpp: money(document.net), ppn: money(document.tax), total: money(document.gross),
+      })),
+    });
+  } catch (err) {
+    return res.status(500).json({ message: 'Gagal memuat rincian invoice', error: err.message });
+  }
+});
+
 // GET /api/penjualan-interior/:id
 router.get('/:id', authenticate, async (req, res) => {
   try {
