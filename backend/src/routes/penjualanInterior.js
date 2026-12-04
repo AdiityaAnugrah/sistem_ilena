@@ -179,13 +179,16 @@ router.post('/', authenticate, async (req, res) => {
 // GET /api/penjualan-interior
 router.get('/', authenticate, async (req, res) => {
   try {
-    const { faktur, status, search, tanggal_dari, tanggal_sampai, page = 1, limit = 20, invoice_page = 1 } = req.query;
+    const { faktur, status, search, tanggal_dari, tanggal_sampai, page = 1, limit = 20, invoice_page = 1, semua_periode = '0' } = req.query;
+    if (!['0', '1'].includes(semua_periode)) return res.status(400).json({ message: 'Pilihan periode tidak valid' });
+    const allPeriods = semua_periode === '1';
+    if (allPeriods && (tanggal_dari || tanggal_sampai)) return res.status(400).json({ message: 'Kosongkan tanggal untuk memilih semua periode' });
     if (!/^\d+$/.test(String(invoice_page)) || !Number.isSafeInteger(Number(invoice_page)) || Number(invoice_page) < 1) {
       return res.status(400).json({ message: 'Halaman rincian invoice tidak valid' });
     }
     const dateError = financeDateRangeError({ from: tanggal_dari, to: tanggal_sampai });
     if (dateError) return res.status(400).json({ message: dateError });
-    const period = interiorInvoicePeriod({ from: tanggal_dari, to: tanggal_sampai });
+    const period = allPeriods ? { from: '', to: '', error: '' } : interiorInvoicePeriod({ from: tanggal_dari, to: tanggal_sampai });
     if (period.error) return res.status(400).json({ message: period.error });
     const where = { is_test: req.user.role === 'TEST' ? 1 : 0 };
     if (faktur) where.faktur = faktur;
@@ -222,7 +225,7 @@ router.get('/', authenticate, async (req, res) => {
         source: 'INTERIOR', isTest: where.is_test, to: period.to,
         scope: { saleIds }, withPayments: false,
       });
-      periodDocuments = billed.documents.filter(document => document.tanggal >= period.from && document.tanggal <= period.to);
+      periodDocuments = billed.documents.filter(document => (!period.from || document.tanggal >= period.from) && (!period.to || document.tanggal <= period.to));
       totalNilai = periodDocuments.reduce((sum, document) => sum + document.net, 0);
       totalPpn = periodDocuments.reduce((sum, document) => sum + document.tax, 0);
       totalTagihan = periodDocuments.reduce((sum, document) => sum + document.gross, 0);
@@ -264,6 +267,7 @@ router.get('/', authenticate, async (req, res) => {
         penjualanNonPpn: money(penjualanNonPpn),
         periodeDari: period.from,
         periodeSampai: period.to,
+        periodeSemua: allPeriods,
         jumlahDokumen: periodDocuments.length,
         jumlahProyekInvoice: new Set(periodDocuments.map(document => document.saleId)).size,
         halamanInvoice: invoicePage,

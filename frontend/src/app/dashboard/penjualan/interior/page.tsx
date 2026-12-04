@@ -36,6 +36,7 @@ type PenjualanSummary = {
   totalTagihan: number;
   periodeDari?: string;
   periodeSampai?: string;
+  periodeSemua?: boolean;
   jumlahDokumen?: number;
   jumlahProyekInvoice?: number;
   halamanInvoice?: number;
@@ -47,6 +48,11 @@ type PenjualanSummary = {
 };
 
 const emptySummary: PenjualanSummary = { totalNilai: 0, totalPpn: 0, totalTagihan: 0 };
+
+function currentMonthRange() {
+  const to = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
+  return { from: `${to.slice(0, 7)}-01`, to };
+}
 
 export default function PenjualanInteriorPage() {
   const [data, setData] = useState<InteriorRow[]>([]);
@@ -60,16 +66,19 @@ export default function PenjualanInteriorPage() {
   const [tanggalDari, setTanggalDari] = useState('');
   const [tanggalSampai, setTanggalSampai] = useState('');
   const [invoicePage, setInvoicePage] = useState(1);
+  const [allPeriods, setAllPeriods] = useState(false);
+  const [ready, setReady] = useState(false);
   const requestId = useRef(0);
 
   const fetchData = async (
     s = search, p = page,
-    status = statusFilter, dari = tanggalDari, sampai = tanggalSampai, invoice = invoicePage,
+    status = statusFilter, dari = tanggalDari, sampai = tanggalSampai, invoice = invoicePage, all = allPeriods,
   ) => {
     const currentRequest = ++requestId.current;
     setLoading(true);
     try {
       const params: Record<string, string | number> = { page: p, limit: 20, invoice_page: invoice };
+      if (all) params.semua_periode = '1';
       if (s)      params.search         = s;
       if (status) params.status         = status;
       if (dari)   params.tanggal_dari   = dari;
@@ -91,13 +100,25 @@ export default function PenjualanInteriorPage() {
     }
   };
 
-  useEffect(() => { fetchData(); }, [page, statusFilter, tanggalDari, tanggalSampai, invoicePage]);
-  useListSync('penjualan-interior-list', () => fetchData());
+  useEffect(() => {
+    const range = currentMonthRange();
+    setTanggalDari(range.from); setTanggalSampai(range.to); setReady(true);
+  }, []);
+  useEffect(() => { if (ready) fetchData(); }, [ready, page, statusFilter, tanggalDari, tanggalSampai, invoicePage, allPeriods]);
+  useListSync('penjualan-interior-list', () => { if (ready) fetchData(); });
+
+  const selectPeriod = (all: boolean) => {
+    const range = currentMonthRange();
+    setAllPeriods(all);
+    setTanggalDari(all ? '' : range.from); setTanggalSampai(all ? '' : range.to);
+    setPage(1); setInvoicePage(1);
+  };
 
   const resetFilters = () => {
-    setSearch(''); setStatusFilter(''); setTanggalDari(''); setTanggalSampai('');
+    const range = currentMonthRange();
+    setSearch(''); setStatusFilter(''); setTanggalDari(range.from); setTanggalSampai(range.to); setAllPeriods(false);
     setPage(1); setInvoicePage(1);
-    fetchData('', 1, '', '', '', 1);
+    fetchData('', 1, '', range.from, range.to, 1, false);
   };
 
   return (
@@ -130,11 +151,11 @@ export default function PenjualanInteriorPage() {
               </Grid>
               <Grid size={{ xs: 6, md: 2 }}>
                 <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.disabled', mb: 1, display: 'block' }}>Dari</Typography>
-                <DateInput value={tanggalDari} onChange={e => { setTanggalDari(e.target.value); setPage(1); setInvoicePage(1); }} style={{ width: '100%', padding: '7px 12px', borderRadius: '10px', background: '#fff', border: '1px solid #e0e0e0', fontSize: 14 }} />
+                <DateInput value={tanggalDari} onChange={e => { setTanggalDari(e.target.value); setAllPeriods(false); setPage(1); setInvoicePage(1); }} style={{ width: '100%', padding: '7px 12px', borderRadius: '10px', background: '#fff', border: '1px solid #e0e0e0', fontSize: 14 }} />
               </Grid>
               <Grid size={{ xs: 6, md: 2 }}>
                 <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.disabled', mb: 1, display: 'block' }}>Ke</Typography>
-                <DateInput value={tanggalSampai} onChange={e => { setTanggalSampai(e.target.value); setPage(1); setInvoicePage(1); }} style={{ width: '100%', padding: '7px 12px', borderRadius: '10px', background: '#fff', border: '1px solid #e0e0e0', fontSize: 14 }} />
+                <DateInput value={tanggalSampai} onChange={e => { setTanggalSampai(e.target.value); setAllPeriods(false); setPage(1); setInvoicePage(1); }} style={{ width: '100%', padding: '7px 12px', borderRadius: '10px', background: '#fff', border: '1px solid #e0e0e0', fontSize: 14 }} />
               </Grid>
               <Grid size={{ xs: 6, md: 2 }}>
                 <FormControl fullWidth size="small">
@@ -154,6 +175,12 @@ export default function PenjualanInteriorPage() {
                 </Box>
               </Grid>
             </Grid>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mt: 2 }}>
+              <Typography variant="caption">Periode invoice:</Typography>
+              <Button size="small" variant={!allPeriods ? 'outlined' : 'text'} onClick={() => selectPeriod(false)}>Bulan berjalan</Button>
+              <Button size="small" variant={allPeriods ? 'outlined' : 'text'} onClick={() => selectPeriod(true)}>Semua periode</Button>
+              <Typography variant="caption" color="text.secondary">{allPeriods ? 'Seluruh tanggal terbit Invoice/Sub-Invoice.' : 'Tanggal terisi otomatis; ubah untuk memilih periode lain.'}</Typography>
+            </Box>
           </form>
         </Box>
 
@@ -267,13 +294,14 @@ export default function PenjualanInteriorPage() {
               <Box><dt>PPN</dt><dd>{formatRupiah(summary.totalPpn)}</dd></Box>
               <Box><dt>Jumlah keseluruhan (DPP + PPN)</dt><dd>{formatRupiah(summary.totalTagihan)}</dd></Box>
             </Box>
-            {summary.periodeDari && summary.periodeSampai && <Typography variant="caption" color="text.secondary">Periode invoice: {formatDate(summary.periodeDari)} – {formatDate(summary.periodeSampai)}. Berdasarkan tanggal terbit Invoice/Sub-Invoice, bukan tanggal proyek, pembayaran DP, atau nilai seluruh pesanan. Proforma biasa tidak dihitung.</Typography>}
+            {summary.periodeSemua ? <Typography variant="caption" color="text.secondary">Periode invoice: Semua periode. Total mencakup seluruh halaman rincian, mengikuti filter customer dan status.</Typography> : summary.periodeDari && summary.periodeSampai && <Typography variant="caption" color="text.secondary">Periode invoice: {formatDate(summary.periodeDari)} – {formatDate(summary.periodeSampai)}. Berdasarkan tanggal terbit Invoice/Sub-Invoice, bukan tanggal proyek, pembayaran DP, atau nilai seluruh pesanan. Proforma biasa tidak dihitung.</Typography>}
           </Box>
           <Pagination count={totalPages} page={page} onChange={(_, v) => setPage(v)} color="primary" size="small" sx={{ '& .MuiPaginationItem-root': { borderRadius: '8px', fontWeight: 600 } }} />
         </Box>
         <Box component="details" sx={{ p: 2, borderTop: '1px solid', borderColor: 'divider' }}>
           <Box component="summary" sx={{ cursor: 'pointer', fontWeight: 700, fontSize: 13 }}>Rincian Invoice/Sub-Invoice dalam periode</Box>
-          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', my: 1 }}>Rincian ini membentuk total di atas dan dapat mencakup proyek yang dibuat di luar tanggal filter daftar.</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', my: 1 }}>Dokumen yang dihitung dalam total. Proforma biasa dan pengulangan tagihan yang sudah terwakili tidak ditambahkan lagi. Total di atas mencakup seluruh halaman, bukan hanya baris yang tampil.</Typography>
+          <Typography variant="caption" sx={{ display: 'block', my: 1 }} aria-live="polite">{loading ? 'Memuat rincian…' : `Menampilkan ${summary.rincianInvoice?.length ? ((summary.halamanInvoice || 1) - 1) * 20 + 1 : 0}–${((summary.halamanInvoice || 1) - 1) * 20 + (summary.rincianInvoice?.length || 0)} dari ${summary.jumlahDokumen || 0} dokumen · 20 per halaman`}</Typography>
           {loading ? <Typography role="status">Memuat rincian invoice…</Typography> : !summary.rincianInvoice?.length ? <Typography variant="body2">Tidak ada Invoice/Sub-Invoice dalam periode ini.</Typography> : (
             <TableContainer>
               <Table size="small" aria-label="Rincian invoice periode" sx={{ minWidth: 720 }}>
