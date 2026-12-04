@@ -28,6 +28,12 @@ const invoiceBasis = createInvoiceBasis(require('../models'));
 const router = express.Router();
 
 const money = (value) => Math.round(Number(value || 0));
+function ringkasanPembayaran(sale) {
+  const totalPesanan = interiorTotal(sale).total;
+  const totalTerbayar = money((sale.pembayarans || []).reduce((sum, payment) => sum + Number(payment.jumlah || 0), 0));
+  const sisaTagihan = Math.max(0, totalPesanan - totalTerbayar);
+  return { totalPesanan, totalTerbayar, sisaTagihan, perluRekonsiliasi: sale.status === 'COMPLETED' && sisaTagihan > 0 };
+}
 const optionalText = (value) => {
   if (value === undefined || value === null) return null;
   const text = String(value).trim();
@@ -173,7 +179,10 @@ router.post('/', authenticate, async (req, res) => {
 // GET /api/penjualan-interior
 router.get('/', authenticate, async (req, res) => {
   try {
-    const { faktur, status, search, tanggal_dari, tanggal_sampai, page = 1, limit = 20 } = req.query;
+    const { faktur, status, search, tanggal_dari, tanggal_sampai, page = 1, limit = 20, invoice_page = 1 } = req.query;
+    if (!/^\d+$/.test(String(invoice_page)) || !Number.isSafeInteger(Number(invoice_page)) || Number(invoice_page) < 1) {
+      return res.status(400).json({ message: 'Halaman rincian invoice tidak valid' });
+    }
     const dateError = financeDateRangeError({ from: tanggal_dari, to: tanggal_sampai });
     if (dateError) return res.status(400).json({ message: dateError });
     const period = interiorInvoicePeriod({ from: tanggal_dari, to: tanggal_sampai });
@@ -207,12 +216,13 @@ router.get('/', authenticate, async (req, res) => {
     let totalTagihan = 0;
     let penjualanPpn = 0;
     let penjualanNonPpn = 0;
+    let periodDocuments = [];
     if (saleIds.length) {
       const billed = await invoiceBasis.load({
         source: 'INTERIOR', isTest: where.is_test, to: period.to,
         scope: { saleIds }, withPayments: false,
       });
-      const periodDocuments = billed.documents.filter(document => document.tanggal >= period.from && document.tanggal <= period.to);
+      periodDocuments = billed.documents.filter(document => document.tanggal >= period.from && document.tanggal <= period.to);
       totalNilai = periodDocuments.reduce((sum, document) => sum + document.net, 0);
       totalPpn = periodDocuments.reduce((sum, document) => sum + document.tax, 0);
       totalTagihan = periodDocuments.reduce((sum, document) => sum + document.gross, 0);
@@ -223,15 +233,26 @@ router.get('/', authenticate, async (req, res) => {
     }
     const { count, rows } = await PenjualanInterior.findAndCountAll({
       where,
-      include: [{ model: PenjualanInteriorItem, as: 'items' }],
+      include: [
+        { model: PenjualanInteriorItem, as: 'items' },
+        { model: PembayaranInterior, as: 'pembayarans', attributes: ['jumlah'], separate: true },
+      ],
       limit: parseInt(limit),
       offset,
       order: [['created_at', 'DESC']],
       distinct: true,
     });
 
+    const invoicePages = Math.max(1, Math.ceil(periodDocuments.length / 20));
+    const invoicePage = Math.min(Number(invoice_page), invoicePages);
+    periodDocuments.sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.id.localeCompare(b.id));
     return res.json({
-      data: rows,
+      data: rows.map(row => {
+        const sale = typeof row.toJSON === 'function' ? row.toJSON() : row;
+        const data = { ...sale };
+        delete data.pembayarans;
+        return { ...data, ringkasanPembayaran: ringkasanPembayaran(sale) };
+      }),
       total: count,
       page: parseInt(page),
       totalPages: Math.ceil(count / parseInt(limit)),
@@ -243,6 +264,22 @@ router.get('/', authenticate, async (req, res) => {
         penjualanNonPpn: money(penjualanNonPpn),
         periodeDari: period.from,
         periodeSampai: period.to,
+        jumlahDokumen: periodDocuments.length,
+        jumlahProyekInvoice: new Set(periodDocuments.map(document => document.saleId)).size,
+        halamanInvoice: invoicePage,
+        totalHalamanInvoice: invoicePages,
+        rincianInvoice: periodDocuments.slice((invoicePage - 1) * 20, invoicePage * 20).map(document => ({
+          id: document.id,
+          penjualanId: document.saleId,
+          noPo: document.no_po,
+          customer: document.customer,
+          tanggal: document.tanggal,
+          nomor: document.referensi,
+          jenis: document.raw?.documentType === 'SUB_INVOICE' ? 'Sub-Invoice' : 'Invoice',
+          dpp: money(document.net),
+          ppn: money(document.tax),
+          total: money(document.gross),
+        })),
       },
     });
   } catch (err) {
@@ -256,6 +293,7 @@ router.get('/:id', authenticate, async (req, res) => {
     const penjualan = await PenjualanInterior.findByPk(req.params.id, { include: fullInclude });
     if (!penjualan) return res.status(404).json({ message: 'Data tidak ditemukan' });
     const data = { ...(typeof penjualan.toJSON === 'function' ? penjualan.toJSON() : penjualan) };
+    data.ringkasanPembayaran = ringkasanPembayaran(data);
     if (Array.isArray(data.proformas)) {
       const total = interiorTotal(data).total;
       data.proformas = data.proformas.map(proforma => ({ ...proforma, total }));

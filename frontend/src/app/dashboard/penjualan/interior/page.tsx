@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import api from '@/lib/api';
 import DateInput from '@/components/ui/DateInput';
@@ -27,6 +27,7 @@ interface InteriorRow {
   nama_customer: string;
   faktur: string;
   status: string;
+  ringkasanPembayaran?: { sisaTagihan: number; perluRekonsiliasi: boolean };
 }
 
 type PenjualanSummary = {
@@ -35,6 +36,14 @@ type PenjualanSummary = {
   totalTagihan: number;
   periodeDari?: string;
   periodeSampai?: string;
+  jumlahDokumen?: number;
+  jumlahProyekInvoice?: number;
+  halamanInvoice?: number;
+  totalHalamanInvoice?: number;
+  rincianInvoice?: {
+    id: string; penjualanId: number; noPo: string; customer: string;
+    tanggal: string; nomor: string; jenis: string; dpp: number; ppn: number; total: number;
+  }[];
 };
 
 const emptySummary: PenjualanSummary = { totalNilai: 0, totalPpn: 0, totalTagihan: 0 };
@@ -50,37 +59,45 @@ export default function PenjualanInteriorPage() {
   const [statusFilter, setStatusFilter] = useState('');
   const [tanggalDari, setTanggalDari] = useState('');
   const [tanggalSampai, setTanggalSampai] = useState('');
+  const [invoicePage, setInvoicePage] = useState(1);
+  const requestId = useRef(0);
 
   const fetchData = async (
     s = search, p = page,
-    status = statusFilter, dari = tanggalDari, sampai = tanggalSampai,
+    status = statusFilter, dari = tanggalDari, sampai = tanggalSampai, invoice = invoicePage,
   ) => {
+    const currentRequest = ++requestId.current;
     setLoading(true);
     try {
-      const params: Record<string, string | number> = { page: p, limit: 20 };
+      const params: Record<string, string | number> = { page: p, limit: 20, invoice_page: invoice };
       if (s)      params.search         = s;
       if (status) params.status         = status;
       if (dari)   params.tanggal_dari   = dari;
       if (sampai) params.tanggal_sampai = sampai;
       const res = await api.get('/penjualan-interior', { params });
+      if (currentRequest !== requestId.current) return;
       setData(res.data.data);
       setTotalPages(res.data.totalPages);
       setTotal(res.data.total);
       setSummary(res.data.summary || emptySummary);
     } catch {
+      if (currentRequest !== requestId.current) return;
+      setData([]);
+      setTotal(0);
       setSummary(emptySummary);
       toast.error('Gagal memuat data');
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) setLoading(false);
     }
   };
 
-  useEffect(() => { fetchData(); }, [page, statusFilter, tanggalDari, tanggalSampai]);
+  useEffect(() => { fetchData(); }, [page, statusFilter, tanggalDari, tanggalSampai, invoicePage]);
   useListSync('penjualan-interior-list', () => fetchData());
 
   const resetFilters = () => {
     setSearch(''); setStatusFilter(''); setTanggalDari(''); setTanggalSampai('');
-    setPage(1);
+    setPage(1); setInvoicePage(1);
+    fetchData('', 1, '', '', '', 1);
   };
 
   return (
@@ -104,7 +121,7 @@ export default function PenjualanInteriorPage() {
       <Paper sx={{ borderRadius: { xs: '16px', md: '20px' }, overflow: 'hidden', border: '1px solid', borderColor: 'divider', boxShadow: 'none' }}>
         {/* Filter Bar */}
         <Box sx={{ p: { xs: 2, md: 3 }, bgcolor: 'rgba(248,250,252,0.5)', borderBottom: '1px solid', borderColor: 'divider' }}>
-          <form onSubmit={e => { e.preventDefault(); setPage(1); fetchData(search, 1); }}>
+          <form onSubmit={e => { e.preventDefault(); setPage(1); setInvoicePage(1); fetchData(search, 1, statusFilter, tanggalDari, tanggalSampai, 1); }}>
             <Grid container spacing={2} sx={{ alignItems: 'flex-end' }}>
               <Grid size={{ xs: 12, md: 4 }}>
                 <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.disabled', mb: 1, display: 'block' }}>Customer / No. PO</Typography>
@@ -113,16 +130,16 @@ export default function PenjualanInteriorPage() {
               </Grid>
               <Grid size={{ xs: 6, md: 2 }}>
                 <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.disabled', mb: 1, display: 'block' }}>Dari</Typography>
-                <DateInput value={tanggalDari} onChange={e => setTanggalDari(e.target.value)} style={{ width: '100%', padding: '7px 12px', borderRadius: '10px', background: '#fff', border: '1px solid #e0e0e0', fontSize: 14 }} />
+                <DateInput value={tanggalDari} onChange={e => { setTanggalDari(e.target.value); setPage(1); setInvoicePage(1); }} style={{ width: '100%', padding: '7px 12px', borderRadius: '10px', background: '#fff', border: '1px solid #e0e0e0', fontSize: 14 }} />
               </Grid>
               <Grid size={{ xs: 6, md: 2 }}>
                 <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.disabled', mb: 1, display: 'block' }}>Ke</Typography>
-                <DateInput value={tanggalSampai} onChange={e => setTanggalSampai(e.target.value)} style={{ width: '100%', padding: '7px 12px', borderRadius: '10px', background: '#fff', border: '1px solid #e0e0e0', fontSize: 14 }} />
+                <DateInput value={tanggalSampai} onChange={e => { setTanggalSampai(e.target.value); setPage(1); setInvoicePage(1); }} style={{ width: '100%', padding: '7px 12px', borderRadius: '10px', background: '#fff', border: '1px solid #e0e0e0', fontSize: 14 }} />
               </Grid>
               <Grid size={{ xs: 6, md: 2 }}>
                 <FormControl fullWidth size="small">
                   <InputLabel>Status</InputLabel>
-                  <Select value={statusFilter} label="Status" onChange={e => { setStatusFilter(e.target.value); setPage(1); }} sx={{ borderRadius: '10px', bgcolor: '#fff' }}>
+                  <Select value={statusFilter} label="Status" onChange={e => { setStatusFilter(e.target.value); setPage(1); setInvoicePage(1); }} sx={{ borderRadius: '10px', bgcolor: '#fff' }}>
                     <MenuItem value="">Semua</MenuItem>
                     <MenuItem value="DRAFT">Draft</MenuItem>
                     <MenuItem value="ACTIVE">Aktif</MenuItem>
@@ -159,6 +176,7 @@ export default function PenjualanInteriorPage() {
                     <Chip label={STATUS_CONFIG[row.status]?.label || row.status} size="small" color={STATUS_CONFIG[row.status]?.color || 'default'} sx={{ fontWeight: 800, borderRadius: '8px', flexShrink: 0 }} />
                   </div>
                   <div className="mt-4 flex flex-wrap gap-2">
+                    {row.ringkasanPembayaran?.perluRekonsiliasi && <Chip label={`Pembayaran belum lunas · sisa ${formatRupiah(row.ringkasanPembayaran.sisaTagihan)}`} size="small" color="warning" />}
                     <Chip
                       label={row.faktur === 'FAKTUR' ? 'Faktur Pajak' : 'Non Faktur'}
                       size="small"
@@ -224,6 +242,7 @@ export default function PenjualanInteriorPage() {
                   </TableCell>
                   <TableCell>
                     <Chip label={STATUS_CONFIG[row.status]?.label || row.status} size="small" color={STATUS_CONFIG[row.status]?.color || 'default'} sx={{ fontWeight: 700, fontSize: '10px', borderRadius: '4px' }} />
+                    {row.ringkasanPembayaran?.perluRekonsiliasi && <Typography variant="caption" color="warning.dark" sx={{ display: 'block', mt: 0.5 }}>Pembayaran belum lunas · sisa {formatRupiah(row.ringkasanPembayaran.sisaTagihan)}</Typography>}
                   </TableCell>
                   <TableCell>
                     <Link href={`/dashboard/penjualan/interior/${row.id}`} style={{ textDecoration: 'none' }}>
@@ -240,7 +259,7 @@ export default function PenjualanInteriorPage() {
         <Box sx={{ p: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2, flexWrap: 'wrap', bgcolor: 'rgba(248,250,252,0.5)' }}>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
             <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-              <Typography variant="caption" color="text.secondary" sx={{ fontSize: { xs: 13, md: 12 }, fontWeight: 700 }}>Total {total} proyek</Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ fontSize: { xs: 13, md: 12 }, fontWeight: 700 }}>{summary.jumlahDokumen || 0} Invoice/Sub-Invoice dari {summary.jumlahProyekInvoice || 0} proyek dalam periode</Typography>
               <Typography variant="caption" color="text.secondary" sx={{ fontSize: { xs: 13, md: 12 }, fontWeight: 700 }}>Total invoice sebelum PPN: <strong>{formatRupiah(summary.totalNilai)}</strong></Typography>
             </Box>
             <Box component="dl" aria-label="Rincian total invoice" sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 3, rowGap: 1, m: 0, fontSize: { xs: 13, md: 12 }, '& dt': { color: 'text.secondary' }, '& dd': { m: 0, fontWeight: 700, fontVariantNumeric: 'tabular-nums' } }}>
@@ -248,9 +267,35 @@ export default function PenjualanInteriorPage() {
               <Box><dt>PPN</dt><dd>{formatRupiah(summary.totalPpn)}</dd></Box>
               <Box><dt>Jumlah keseluruhan (DPP + PPN)</dt><dd>{formatRupiah(summary.totalTagihan)}</dd></Box>
             </Box>
-            {summary.periodeDari && summary.periodeSampai && <Typography variant="caption" color="text.secondary">Periode invoice: {formatDate(summary.periodeDari)} – {formatDate(summary.periodeSampai)}. Ringkasan memakai tanggal Invoice/Sub-Invoice, bukan tanggal proyek pada daftar.</Typography>}
+            {summary.periodeDari && summary.periodeSampai && <Typography variant="caption" color="text.secondary">Periode invoice: {formatDate(summary.periodeDari)} – {formatDate(summary.periodeSampai)}. Berdasarkan tanggal terbit Invoice/Sub-Invoice, bukan tanggal proyek, pembayaran DP, atau nilai seluruh pesanan. Proforma biasa tidak dihitung.</Typography>}
           </Box>
           <Pagination count={totalPages} page={page} onChange={(_, v) => setPage(v)} color="primary" size="small" sx={{ '& .MuiPaginationItem-root': { borderRadius: '8px', fontWeight: 600 } }} />
+        </Box>
+        <Box component="details" sx={{ p: 2, borderTop: '1px solid', borderColor: 'divider' }}>
+          <Box component="summary" sx={{ cursor: 'pointer', fontWeight: 700, fontSize: 13 }}>Rincian Invoice/Sub-Invoice dalam periode</Box>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', my: 1 }}>Rincian ini membentuk total di atas dan dapat mencakup proyek yang dibuat di luar tanggal filter daftar.</Typography>
+          {loading ? <Typography role="status">Memuat rincian invoice…</Typography> : !summary.rincianInvoice?.length ? <Typography variant="body2">Tidak ada Invoice/Sub-Invoice dalam periode ini.</Typography> : (
+            <TableContainer>
+              <Table size="small" aria-label="Rincian invoice periode" sx={{ minWidth: 720 }}>
+                <TableHead><TableRow>
+                  {['Tanggal terbit', 'Dokumen / No. PO', 'DPP', 'PPN', 'DPP + PPN'].map(label => <TableCell key={label} align={label.includes('PPN') || label === 'DPP' ? 'right' : 'left'} sx={{ fontWeight: 700 }}>{label}</TableCell>)}
+                </TableRow></TableHead>
+                <TableBody>{summary.rincianInvoice.map(document => (
+                  <TableRow key={document.id}>
+                    <TableCell>{formatDate(document.tanggal)}</TableCell>
+                    <TableCell>
+                      <Link href={`/dashboard/penjualan/interior/${document.penjualanId}`}>{document.jenis} {document.nomor || 'Tanpa nomor'}</Link>
+                      <Typography variant="caption" component="div">{document.customer} · {document.noPo || '-'}</Typography>
+                    </TableCell>
+                    <TableCell align="right">{formatRupiah(document.dpp)}</TableCell>
+                    <TableCell align="right">{formatRupiah(document.ppn)}</TableCell>
+                    <TableCell align="right">{formatRupiah(document.total)}</TableCell>
+                  </TableRow>
+                ))}</TableBody>
+              </Table>
+            </TableContainer>
+          )}
+          {(summary.totalHalamanInvoice || 1) > 1 && <Pagination aria-label="Halaman rincian invoice" count={summary.totalHalamanInvoice} page={summary.halamanInvoice || 1} disabled={loading} onChange={(_, value) => setInvoicePage(value)} size="small" sx={{ mt: 2 }} />}
         </Box>
       </Paper>
     </Box>

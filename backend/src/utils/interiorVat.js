@@ -30,4 +30,12 @@ function interiorTermAmounts(items = [], sale = {}, percent = 100) {
   return { ...sums, ppn: sums.total - sums.subtotal };
 }
 
-module.exports = { interiorItemAmounts, interiorGoodsAmounts, interiorTermAmounts };
+function interiorInvoiceTax(sale = {}, shipments = []) {
+  const shipped = shipments.flatMap(shipment => (shipment.items || []).map(row => interiorItemAmounts(row.item, sale, row.qty_kirim)));
+  const amounts = shipped.length ? shipped : (sale.items || []).map(item => interiorItemAmounts(item, sale));
+  const dpp = Math.round(amounts.reduce((sum, amount) => sum + amount.subtotal, 0));
+  const total = Math.round(amounts.reduce((sum, amount) => sum + amount.total, 0));
+  return { dpp, ppn: total - dpp, rate: sale.pakai_ppn ? Number(sale.ppn_persen || 0) : 0 };
+}
+
+module.exports = { interiorItemAmounts, interiorGoodsAmounts, interiorTermAmounts, interiorInvoiceTax };

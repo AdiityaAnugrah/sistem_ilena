@@ -1308,6 +1308,7 @@ const generateHTMLInvoice = (inv) => {
   const suratJalans = penjualan.suratJalans || [];
   const enableSignature = inv.enable_signature === true;
   const isOnline = inv.online_document === true;
+  const interiorTax = inv.interior_tax?.rate > 0 ? inv.interior_tax : null;
   
   const tanggalFormat = dayjs(inv.tanggal).format('DD MMMM YYYY');
   const jatuhTempoFormat = inv.jatuh_tempo ? dayjs(inv.jatuh_tempo).format('DD MMMM YYYY') : '-';
@@ -1510,16 +1511,17 @@ const generateHTMLInvoice = (inv) => {
                         <th class="text-center">KODE BARANG</th>
                         <th class="text-center">NAMA BARANG</th>
                         <th class="text-center">KUANTITAS</th>
-                        <th class="text-center">HARGA SATUAN</th>
-                        <th class="text-center">JUMLAH</th>
+                        <th class="text-center">HARGA SATUAN${interiorTax ? '<br><small>(termasuk PPN)</small>' : ''}</th>
+                        <th class="text-center">JUMLAH${interiorTax ? '<br><small>(termasuk PPN)</small>' : ''}</th>
                     </tr>
                 </thead>
                 <tbody>
                     ${itemRows}
                     <tr>
-                        <td colspan="5" class="fw-semibold">SUBTOTAL</td>
-                        <td class="num fw-semibold">${formatRupiah(totalInvoice)}</td>
+                        <td colspan="5" class="fw-semibold">${interiorTax ? 'DASAR PENGENAAN PAJAK' : 'SUBTOTAL'}</td>
+                        <td class="num fw-semibold">${formatRupiah(interiorTax ? interiorTax.dpp : totalInvoice)}</td>
                     </tr>
+                    ${interiorTax ? `<tr><td colspan="5" class="fw-semibold">PPN ${interiorTax.rate}%</td><td class="num fw-semibold">${formatRupiah(interiorTax.ppn)}</td></tr>` : ''}
                     ${interiorCostRows(costs)}
                     ${ongkir > 0 ? `<tr><td colspan="5" class="fw-semibold">ONGKIR</td><td class="num fw-semibold">${formatRupiah(ongkir)}</td></tr>` : ''}
                     ${biayaLain > 0 ? `<tr><td colspan="5" class="fw-semibold">BIAYA LAIN</td><td class="num fw-semibold">${formatRupiah(biayaLain)}</td></tr>` : ''}

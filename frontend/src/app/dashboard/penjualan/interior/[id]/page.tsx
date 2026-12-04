@@ -686,7 +686,7 @@ export default function PenjualanInteriorDetail() {
       {/* Stats */}
       <div className="grid grid-cols-3 gap-4">
         <div className="rounded-2xl p-4" style={{ background: '#f8fafc', border: '1px solid #e2e8f0', boxShadow: '0 1px 4px rgba(15,23,42,0.04)' }}>
-          <div className="text-xs font-medium mb-1" style={{ color: '#94a3b8' }}>Total Pesanan</div>
+          <div className="text-xs font-medium mb-1" style={{ color: '#94a3b8' }}>Total Seluruh Pesanan</div>
           <div className="text-base font-black" style={{ color: '#1e293b' }}>{formatRupiah(grandTotal)}</div>
         </div>
         <div className="rounded-2xl p-4" style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', boxShadow: '0 1px 4px rgba(15,23,42,0.04)' }}>
@@ -698,6 +698,13 @@ export default function PenjualanInteriorDetail() {
           <div className="text-base font-black" style={{ color: sisa > 0 ? '#c2410c' : '#059669' }}>{formatRupiah(sisa)}</div>
         </div>
       </div>
+
+      <p className="text-xs" style={{ color: '#475569' }}>Nilai pada detail ini mencakup seluruh pesanan, bukan hanya invoice pada bulan yang difilter di daftar. Pembayaran DP sudah termasuk PPN bila dikenakan.</p>
+      {data.ringkasanPembayaran?.perluRekonsiliasi && (
+        <div role="status" className="rounded-xl border p-4 text-sm" style={{ background: '#fff7ed', borderColor: '#fed7aa', color: '#9a3412' }}>
+          Status proyek tercatat Selesai, tetapi pembayaran belum lunas: sisa {formatRupiah(sisa)}. Periksa rekonsiliasi pembayaran terhadap nominal invoice; sisa tagihan tetap dicatat dan tidak dihapus otomatis.
+        </div>
+      )}
 
       {/* ── Ringkasan Dokumen ── */}
       {(() => {
@@ -1141,7 +1148,7 @@ export default function PenjualanInteriorDetail() {
                 <div className="pb-4 sm:ml-auto sm:max-w-sm">
                   <p className="mb-3 text-xs" style={{ color: '#64748b' }}>PPN sudah termasuk dalam total barang.</p>
                   <dl className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-2 text-sm" style={{ color: '#475569' }}>
-                    <dt>Nilai barang sebelum PPN</dt>
+                    <dt>Nilai seluruh barang sebelum PPN</dt>
                     <dd className="text-right font-medium tabular-nums whitespace-nowrap">{formatRupiah(goodsTotal - ppn)}</dd>
                     <dt>PPN {data.ppn_persen}%</dt>
                     <dd className="text-right font-medium tabular-nums whitespace-nowrap">{formatRupiah(ppn)}</dd>

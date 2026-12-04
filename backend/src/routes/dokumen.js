@@ -1,5 +1,6 @@
 const express = require('express');
 const { Op } = require('sequelize');
+const { interiorInvoiceTax } = require('../utils/interiorVat');
 const {
   SuratJalan, Invoice, SuratPengantar, SuratPengantarSub, ProformaInvoice,
   PenjualanOffline, PenjualanOfflineItem, ReturOffline, Barang,
@@ -76,7 +77,7 @@ function injectSignatureHtml(html, signatureId) {
 }
 
 const { resolveInvoiceDates } = require('../utils/invoiceDueDate');
-const { invoiceCosts, itemSubtotal } = require('../utils/interiorCosts');
+const { invoiceCosts } = require('../utils/interiorCosts');
 
 const router = express.Router();
 
@@ -772,14 +773,15 @@ router.get('/invoice-interior/:id/print', authenticatePrint, async (req, res) =>
       });
     }
 
-    const shippedSubtotal = suratJalans.reduce((sum, sj) => sum + (sj.items || []).reduce((part, row) => part + (Number(row.item?.subtotal || 0) / Number(row.item?.qty || 1)) * Number(row.qty_kirim || 0), 0), 0);
-    const costs = invoiceCosts(data.penjualan, rawItems.length > 0 ? shippedSubtotal : itemSubtotal(data.penjualan));
+    const tax = interiorInvoiceTax(data.penjualan, suratJalans);
+    const costs = invoiceCosts(data.penjualan, tax.dpp);
     const normalized = {
       nomor_invoice: data.nomor_invoice,
       tanggal: data.tanggal,
       jatuh_tempo: data.jatuh_tempo,
       catatan: data.catatan,
       ppn_persen: 0, // sudah embedded di harga_satuan
+      interior_tax: tax,
       penjualan: {
         biaya_assembly: costs.biaya_assembly,
         biaya_kirim: costs.biaya_kirim,
@@ -824,9 +826,9 @@ router.post('/invoice-interior/:id/email', authenticate, async (req, res) => {
     const mergeMap = new Map(); rawItems.forEach(item => { const key = `${item.barang.nama}||${item.harga_satuan}`; if (mergeMap.has(key)) { const ex = mergeMap.get(key); ex.qty += item.qty; ex.subtotal += item.subtotal; } else { mergeMap.set(key, { ...item }); } });
     let invoiceItems = Array.from(mergeMap.values());
     if (invoiceItems.length === 0) { const pItems = await PenjualanInteriorItem.findAll({ where: { penjualan_interior_id: data.penjualan_interior_id } }); invoiceItems = pItems.map(i => { const hb = parseFloat(i.harga_satuan || 0); const hi = ppnPersen > 0 ? Math.round(hb * (1 + ppnPersen / 100)) : hb; return { barang: { id: i.kode_barang, nama: i.nama_barang }, qty: i.qty, harga_satuan: hi, subtotal: hi * i.qty }; }); }
-    const shippedSubtotal = suratJalans.reduce((sum, sj) => sum + (sj.items || []).reduce((part, row) => part + (Number(row.item?.subtotal || 0) / Number(row.item?.qty || 1)) * Number(row.qty_kirim || 0), 0), 0);
-    const costs = invoiceCosts(data.penjualan, rawItems.length > 0 ? shippedSubtotal : itemSubtotal(data.penjualan));
-    const normalized = { nomor_invoice: data.nomor_invoice, tanggal: data.tanggal, jatuh_tempo: data.jatuh_tempo, catatan: data.catatan, ppn_persen: 0, penjualan: { biaya_assembly: costs.biaya_assembly, biaya_kirim: costs.biaya_kirim, nama_penerima: data.penjualan.nama_customer, nama_npwp: data.penjualan.nama_pt_npwp, pengirim_detail: data.penjualan.alamat_detail, pengirimProvinsi: data.penjualan.alamatProvinsi, pengirimKabupaten: data.penjualan.alamatKabupaten, pengirimKecamatan: data.penjualan.alamatKecamatan, pengirimKelurahan: data.penjualan.alamatKelurahan, pengirim_kode_pos: data.penjualan.alamat_kode_pos, no_po: data.penjualan.no_po, no_npwp: data.penjualan.no_npwp, faktur: data.penjualan.faktur, suratJalans: suratJalans.map(sj => ({ nomor_surat: sj.nomor_surat })), items: invoiceItems } };
+    const tax = interiorInvoiceTax(data.penjualan, suratJalans);
+    const costs = invoiceCosts(data.penjualan, tax.dpp);
+    const normalized = { nomor_invoice: data.nomor_invoice, tanggal: data.tanggal, jatuh_tempo: data.jatuh_tempo, catatan: data.catatan, ppn_persen: 0, interior_tax: tax, penjualan: { biaya_assembly: costs.biaya_assembly, biaya_kirim: costs.biaya_kirim, nama_penerima: data.penjualan.nama_customer, nama_npwp: data.penjualan.nama_pt_npwp, pengirim_detail: data.penjualan.alamat_detail, pengirimProvinsi: data.penjualan.alamatProvinsi, pengirimKabupaten: data.penjualan.alamatKabupaten, pengirimKecamatan: data.penjualan.alamatKecamatan, pengirimKelurahan: data.penjualan.alamatKelurahan, pengirim_kode_pos: data.penjualan.alamat_kode_pos, no_po: data.penjualan.no_po, no_npwp: data.penjualan.no_npwp, faktur: data.penjualan.faktur, suratJalans: suratJalans.map(sj => ({ nomor_surat: sj.nomor_surat })), items: invoiceItems } };
     const html = generateHTMLInvoice(normalized);
     const pdf = await htmlToPdf(html);
     await sendDocumentEmail({ to: email, subject: `Invoice - ${data.nomor_invoice}`, tipeLabel: 'Invoice', nomor: data.nomor_invoice, namaCustomer: data.penjualan?.nama_customer, tanggal: data.tanggal, pdfBuffer: pdf, pdfFilename: `Invoice_${data.nomor_invoice.replace(/\//g, '-')}.pdf` });
