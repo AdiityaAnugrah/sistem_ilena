@@ -1,10 +1,11 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import api from '@/lib/api';
 import DateInput from '@/components/ui/DateInput';
 import { formatDate, formatRupiah } from '@/lib/utils';
 import { BookOpen, ChevronDown, ExternalLink, FileDown, Paperclip, Search } from 'lucide-react';
+import FinanceSectionNav from '@/components/keuangan/FinanceSectionNav';
 
 interface Coa {
   code: string;
@@ -56,6 +57,10 @@ export default function TransaksiPage() {
   const [coa, setCoa] = useState<Coa[]>([]);
   const [summary, setSummary] = useState<any>({});
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const requestId = useRef(0);
   const [search, setSearch] = useState('');
   const [sumber, setSumber] = useState('');
   const [jenis, setJenis] = useState('');
@@ -67,7 +72,9 @@ export default function TransaksiPage() {
   const [showCoa, setShowCoa] = useState(true);
 
   const fetchData = async (override: Record<string, any> = {}) => {
+    const current = ++requestId.current;
     setLoading(true);
+    setLoadError('');
     try {
       const params: Record<string, any> = { search, sumber, jenis, from, to, page, limit: 25, ...override };
       Object.keys(params).forEach(k => { if (!params[k]) delete params[k]; });
@@ -75,12 +82,14 @@ export default function TransaksiPage() {
         api.get('/transaksi', { params }),
         api.get('/transaksi/coa'),
       ]);
+      if (current !== requestId.current) return;
       setRows(trxRes.data.data || []);
       setSummary(trxRes.data.summary || {});
       setTotalPages(trxRes.data.totalPages || 1);
       setCoa(coaRes.data || []);
-    } finally {
-      setLoading(false);
+    } catch { if (current === requestId.current) setLoadError('Jurnal gagal dimuat. Coba lagi.'); }
+    finally {
+      if (current === requestId.current) setLoading(false);
     }
   };
 
@@ -93,10 +102,16 @@ export default function TransaksiPage() {
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
 
-  const exportCsv = () => {
+  const exportCsv = async () => {
+    setExporting(true); setExportError('');
+    try {
+    const result = await api.get('/transaksi', { params: { search, sumber, jenis, from, to, all: true } });
     const header = ['Tanggal', 'Sumber', 'Jenis', 'Referensi', 'Customer', 'No PO', 'Nilai', 'Debit', 'Kredit', 'Balanced'];
-    const body = rows.map(r => [r.tanggal, r.sumber, r.jenis, r.referensi, r.customer, r.no_po || '', r.nilai, r.total_debit, r.total_kredit, r.balanced ? 'YA' : 'TIDAK']);
-    const csv = [header, ...body].map(cols => cols.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+    const body = (result.data.data as TransactionRow[]).map(r => [r.tanggal, r.sumber, r.jenis, r.referensi, r.customer, r.no_po || '', r.nilai, r.total_debit, r.total_kredit, r.balanced ? 'YA' : 'TIDAK']);
+    const csv = [header, ...body].map(cols => cols.map(v => {
+      const value = typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? "'" + v : String(v ?? '');
+      return `"${value.replace(/"/g, '""')}"`;
+    }).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -104,6 +119,8 @@ export default function TransaksiPage() {
     a.download = `transaksi-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+    } catch { setExportError('Ekspor jurnal gagal. Coba lagi.'); }
+    finally { setExporting(false); }
   };
 
   const coaByType = useMemo(() => coa.reduce((acc: Record<string, Coa[]>, row) => {
@@ -116,22 +133,24 @@ export default function TransaksiPage() {
     <div className="space-y-6">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black tracking-tight" style={{ color: '#0f172a' }}>Transaksi & COA</h1>
-          <p className="text-sm mt-1" style={{ color: '#64748b' }}>Ledger debit-kredit dari invoice, pembayaran, dan retur offline/interior.</p>
+          <h1 className="text-2xl font-black tracking-tight" style={{ color: '#0f172a' }}>Jurnal & Daftar Akun</h1>
+          <p className="text-sm mt-1" style={{ color: '#64748b' }}>Jurnal seluruh sumber penjualan. Mutasi mengikuti periode; piutang membawa saldo sampai tanggal akhir dan tidak dibatasi jenis jurnal.</p>
         </div>
-        <button onClick={exportCsv} className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold" style={{ background: '#fff', color: '#475569', border: '1px solid #e2e8f0' }}>
+        <button onClick={exportCsv} disabled={exporting} className="inline-flex min-h-11 items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold disabled:opacity-50" style={{ background: '#fff', color: '#475569', border: '1px solid #e2e8f0' }}>
           <FileDown className="h-4 w-4" />
-          Export CSV
+          {exporting ? 'Menyiapkan…' : 'Ekspor semua hasil CSV'}
         </button>
       </div>
 
+      <FinanceSectionNav active="jurnal" />
+      {(loadError || exportError) && <p role="alert" className="text-red-700">{loadError || exportError}</p>}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
         {[
           ['Total Invoice', summary.totalInvoice, '#eff6ff', '#2563eb'],
           ['Total Pembayaran', summary.totalPembayaran, '#f0fdf4', '#16a34a'],
           ['Total Retur', summary.totalRetur, '#fff7ed', '#c2410c'],
           ['Total Debit', summary.totalDebit, '#f8fafc', '#0f172a'],
-          ['Outstanding Est.', summary.selisihInvoicePembayaran, '#fff1f1', '#dc2626'],
+          ['Piutang sampai tanggal akhir', summary.saldoPiutang, '#fff1f1', '#dc2626'],
         ].map(([label, value, bg, fg]: any) => (
           <div key={label} className="rounded-2xl p-4" style={{ background: bg, border: '1px solid #e2e8f0' }}>
             <div className="text-xs font-bold mb-1" style={{ color: '#64748b' }}>{label}</div>

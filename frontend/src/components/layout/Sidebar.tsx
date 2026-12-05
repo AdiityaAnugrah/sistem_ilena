@@ -49,10 +49,14 @@ const NAV_ITEMS: NavItem[] = [
     icon: Wallet,
     children: [
       { label: 'Ringkasan Keuangan', href: '/dashboard/keuangan' },
-      { label: 'Piutang Offline', href: '/dashboard/piutang-usaha?view=offline' },
-      { label: 'Piutang Interior', href: '/dashboard/piutang-usaha?view=interior' },
-      { label: 'Uang Muka Interior', href: '/dashboard/piutang-usaha?view=uangMuka' },
-      { label: 'Outstanding Display', href: '/dashboard/piutang-display' },
+      { label: 'Penjualan', href: '/dashboard/keuangan?view=penjualan' },
+      { label: 'Piutang Customer', href: '/dashboard/piutang-usaha?view=all' },
+      { label: 'Uang Muka Customer', href: '/dashboard/keuangan?view=uangMuka' },
+      { label: 'Kas & Bank', href: '/dashboard/keuangan?view=kasBank' },
+      { label: 'Dana Marketplace', href: '/dashboard/keuangan?view=marketplace' },
+      { label: 'Jurnal', href: '/dashboard/transaksi' },
+      { label: 'Laporan Akun', href: '/dashboard/keuangan?view=laporan' },
+      { label: 'Barang Display', href: '/dashboard/piutang-display' },
     ],
   },
   { label: 'Pengguna', href: '/dashboard/pengguna', icon: Users, devOrSuperAdminOnly: true },
@@ -98,7 +102,8 @@ export default function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     const base = hrefPath(href);
     const view = hrefView(href);
     if (base !== pathname) return false;
-    if (base === '/dashboard/piutang-usaha') return view ? currentView === view : !currentView;
+    if (base === '/dashboard/piutang-usaha') return currentView ? (view === 'all' ? ['all', 'offline', 'interior', 'online'].includes(currentView) : currentView === view) : view === 'all';
+    if (base === '/dashboard/keuangan') return view ? currentView === view : !currentView || currentView === 'ringkasan';
     return true;
   };
 

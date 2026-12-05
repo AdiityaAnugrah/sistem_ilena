@@ -7,6 +7,7 @@ const { authenticate } = require('../middleware/auth');
 const { createInvoiceBasis, invoiceProjects } = require('../utils/invoiceBasis');
 const invoiceBasis = createInvoiceBasis(require('../models'));
 const router = express.Router();
+require('../utils/financeWorkspace').registerFinanceWorkspace(router, { models: require('../models'), authenticate });
 
 const money = (value) => Math.round(Number(value || 0));
 const itemNetSubtotal = (item, returQty = 0) => {
@@ -49,6 +50,18 @@ router.get('/offline', authenticate, async (req, res) => {
     if (from) dateWhere[Op.gte] = from;
     if (to) dateWhere[Op.lte] = to;
 
+    let displaySearchWhere = {}, searchedDisplayIds = null;
+    if (tab === 'display' && String(search).trim()) {
+      const like = '%' + String(search).trim() + '%';
+      const matchingSps = await SuratPengantar.findAll({ where: { nomor_sp: { [Op.like]: like } }, attributes: ['penjualan_offline_id'], raw: true });
+      displaySearchWhere = { [Op.or]: [
+        { nama_penerima: { [Op.like]: like } },
+        { id: { [Op.in]: matchingSps.map(sp => sp.penjualan_offline_id) } },
+      ] };
+      const matching = await PenjualanOffline.findAll({ where: { tipe: 'DISPLAY', is_test: isTest, ...displaySearchWhere }, attributes: ['id'] });
+      searchedDisplayIds = new Set(matching.map(row => Number(row.id)));
+    }
+
     const invoiceData = await invoiceBasis.load({ source: 'OFFLINE', isTest, to });
     const invoiced = invoiceProjects(invoiceData, { source: 'OFFLINE', from, to, includeBalances: true })
       .filter(row => tab !== 'penjualan' || !String(search).trim() || [row.sale?.nama_penerima, row.sale?.no_po].join(' ').toLowerCase().includes(String(search).trim().toLowerCase()));
@@ -62,6 +75,7 @@ router.get('/offline', authenticate, async (req, res) => {
         tipe: 'DISPLAY',
         status: { [Op.ne]: 'COMPLETED' },
         is_test: isTest,
+        ...displaySearchWhere,
       },
       include: [
         { model: PenjualanOfflineItem, as: 'items', attributes: ['id', 'qty', 'subtotal'] },
@@ -87,7 +101,7 @@ router.get('/offline', authenticate, async (req, res) => {
     }
     totalPiutang = money(totalPiutang);
 
-    const displayInvoiced = invoiced.filter(row => row.sale?.display_source_id);
+    const displayInvoiced = invoiced.filter(row => row.sale?.display_source_id && (!searchedDisplayIds || searchedDisplayIds.has(Number(row.sale.display_source_id))));
     const totalTerjualDisplay = money(displayInvoiced.reduce((sum, row) => sum + row.net, 0));
     const totalDisplayBelumLunas = money(displayInvoiced.reduce((sum, row) => sum + row.due, 0));
 
@@ -107,15 +121,7 @@ router.get('/offline', authenticate, async (req, res) => {
     }
 
     // tab === 'display'
-    const whereDisplay = { tipe: 'DISPLAY', is_test: isTest };
-    if (String(search).trim()) {
-      const like = '%' + String(search).trim() + '%';
-      const matchingSps = await SuratPengantar.findAll({ where: { nomor_sp: { [Op.like]: like } }, attributes: ['penjualan_offline_id'], raw: true });
-      whereDisplay[Op.or] = [
-        { nama_penerima: { [Op.like]: like } },
-        { id: { [Op.in]: matchingSps.map(sp => sp.penjualan_offline_id) } },
-      ];
-    }
+    const whereDisplay = { tipe: 'DISPLAY', is_test: isTest, ...displaySearchWhere };
     const { count, rows } = await PenjualanOffline.findAndCountAll({
       where: whereDisplay,
       include: [

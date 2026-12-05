@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, ExternalLink, FileDown, Paperclip, Search, WalletCards } from 'lucide-react';
 import api from '@/lib/api';
 import DateInput from '@/components/ui/DateInput';
@@ -20,7 +20,7 @@ function dateRangeError(from: string, to: string): string {
 }
 
 type Tab = 'rekap' | 'detail';
-type ViewPage = 'offline' | 'interior' | 'uangMuka';
+type ViewPage = 'all' | 'offline' | 'interior' | 'online' | 'uangMuka';
 type FakturFilter = 'ALL' | 'FAKTUR' | 'NON_FAKTUR';
 
 interface RekapRow {
@@ -108,13 +108,14 @@ const Badge = ({ children, tone }: { children: React.ReactNode; tone: BadgeTone 
 
 function PiutangUsahaContent() {
   const params = useSearchParams();
+  const router = useRouter();
   const initialTab = params.get('tab');
   const [tab, setTab] = useState<Tab>(initialTab === 'detail' ? 'detail' : 'rekap');
   const initialView = params.get('view') as ViewPage | null;
-  const [viewPage, setViewPage] = useState<ViewPage>(initialView && ['offline', 'interior', 'uangMuka'].includes(initialView) ? initialView : 'offline');
+  const [viewPage, setViewPage] = useState<ViewPage>(initialView && ['all', 'offline', 'interior', 'online', 'uangMuka'].includes(initialView) ? initialView : 'all');
   const [fakturFilter, setFakturFilter] = useState<FakturFilter>('ALL');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [from, setFrom] = useState(params.get('from') || '');
+  const [to, setTo] = useState(params.get('to') || '');
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [exporting, setExporting] = useState(false);
@@ -154,7 +155,7 @@ function PiutangUsahaContent() {
     const name = params.get('customer_name');
     const initialTab = params.get('tab') as Tab | null;
     const view = params.get('view') as ViewPage | null;
-    if (view && ['offline', 'interior', 'uangMuka'].includes(view)) {
+    if (view && ['all', 'offline', 'interior', 'online', 'uangMuka'].includes(view)) {
       if (previousView.current !== view) {
         previousView.current = view;
         setSelectedCustomer(null);
@@ -177,6 +178,7 @@ function PiutangUsahaContent() {
     if (search.trim()) p.search = search.trim();
     if (viewPage === 'offline') p.sumber = 'OFFLINE';
     else if (viewPage === 'interior') p.sumber = 'INTERIOR';
+    else if (viewPage === 'online') p.sumber = 'ONLINE';
     if (fakturFilter !== 'ALL') p.faktur = fakturFilter;
     return p;
   }, [from, to, search, fakturFilter, viewPage]);
@@ -327,14 +329,16 @@ function PiutangUsahaContent() {
   const uangMukaStatus = (status: string) => status === 'HABIS_TERPAKAI' ? 'Habis Terpakai' : status === 'TERPAKAI_SEBAGIAN' ? 'Terpakai Sebagian' : 'Belum Terpakai';
   const fakturLabel = (v?: string) => v === 'FAKTUR' ? 'Faktur' : v === 'NON_FAKTUR' ? 'Non Faktur' : v || '-';
   const filterButton = (active: boolean) => active ? { background: '#FA2F2F', color: '#fff', border: '1px solid #FA2F2F' } : { background: '#fff', color: '#475569', border: '1px solid #e2e8f0' };
-  const currentSourceLabel = viewPage === 'offline' ? 'Penjualan Offline' : viewPage === 'interior' ? 'Penjualan Interior' : 'Uang Muka Interior';
+  const currentSourceLabel = viewPage === 'all' ? 'Semua Sumber' : viewPage === 'online' ? 'Penjualan Online' : viewPage === 'offline' ? 'Penjualan Offline' : viewPage === 'interior' ? 'Penjualan Interior' : 'Uang Muka Interior';
   const currentSourceTone: BadgeTone = viewPage === 'interior' ? 'purple' : viewPage === 'offline' ? 'blue' : viewPage === 'uangMuka' ? 'orange' : 'red';
-  const pageTitle = viewPage === 'offline'
+  const pageTitle = viewPage === 'all' ? 'Piutang Customer' : viewPage === 'online' ? 'Piutang Online' : viewPage === 'offline'
     ? 'Piutang Offline'
     : viewPage === 'interior'
       ? 'Piutang Interior'
       : 'Uang Muka Interior';
-  const pageDescription = viewPage === 'offline'
+  const pageDescription = viewPage === 'all' || viewPage === 'online'
+    ? 'Tagihan berbasis invoice, termasuk PPN jika digunakan. Saldo akhir membawa seluruh riwayat sampai tanggal akhir; pembayaran yang belum terpakai dipisah ke Uang Muka.'
+    : viewPage === 'offline'
     ? 'Sisa tagihan customer dari Invoice Penjualan Offline, termasuk PPN jika digunakan. Gunakan tanggal Dari untuk melihat Saldo Awal.'
     : viewPage === 'interior'
       ? 'Tagihan customer dari invoice Penjualan Interior. DP sebelum invoice sudah dipisah ke Uang Muka Interior.'
@@ -359,6 +363,11 @@ function PiutangUsahaContent() {
       </div>
 
       <FinanceSectionNav active={viewPage} />
+      {viewPage !== 'uangMuka' && <label className="flex flex-wrap items-center gap-3 text-sm font-semibold">Sumber penjualan
+        <select aria-label="Sumber penjualan" value={viewPage} onChange={event => router.replace('/dashboard/piutang-usaha?view=' + event.target.value)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3">
+          <option value="all">Semua sumber</option><option value="offline">Offline</option><option value="interior">Interior</option><option value="online">Online</option>
+        </select>
+      </label>}
 
 
       {loadError && <div className="rounded-xl px-4 py-3 text-sm font-semibold" style={{ background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' }}>{loadError}</div>}

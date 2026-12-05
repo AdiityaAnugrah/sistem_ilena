@@ -94,14 +94,16 @@ router.get('/', authenticate, async (req, res) => {
       return acc;
     }, { totalDebit: 0, totalKredit: 0, totalInvoice: 0, totalPembayaran: 0, totalRetur: 0 });
     summary.totalUangMukaTerpakai = filtered.filter(trx => trx.jenis === 'UANG_MUKA_TERPAKAI').reduce((sum, trx) => sum + trx.nilai, 0);
-    summary.selisihInvoicePembayaran = Math.max(0, summary.totalInvoice - summary.totalPembayaran - summary.totalRetur);
+    const matchedProjects = new Set(rows.filter(trx => matches(trx, { sumber, search })).map(trx => `${trx.sumber}:${trx.saleId}`));
+    summary.saldoPiutang = money(data.entries.filter(entry => matchedProjects.has(`${entry.sumber}:${entry.saleId}`)).reduce((sum, entry) => sum + entry.debit - entry.kredit, 0));
+    summary.selisihInvoicePembayaran = summary.saldoPiutang;
 
     const pageInt = Math.max(1, parseInt(page));
     const limitInt = Math.min(100, Math.max(1, parseInt(limit)));
     const offset = (pageInt - 1) * limitInt;
 
     res.json({
-      data: filtered.slice(offset, offset + limitInt),
+      data: req.query.all === 'true' ? filtered : filtered.slice(offset, offset + limitInt),
       summary,
       total: filtered.length,
       page: pageInt,
