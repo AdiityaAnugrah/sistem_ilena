@@ -9,4 +9,14 @@ function selectLatestBySale(rows = [], foreignKey, to) {
   }
   return [...latest.values()];
 }
-module.exports = { selectLatestBySale };
+function selectFirstBySale(rows = [], foreignKey, to) {
+  const first = new Map();
+  for (const row of [...rows].filter(row => !to || String(row.tanggal) <= to)
+    .sort((a, b) => String(a.tanggal).localeCompare(String(b.tanggal)) || Number(a.id) - Number(b.id))) {
+    const id = Number(row[foreignKey] || row.penjualan?.id);
+    if (id && !first.has(id)) first.set(id, row);
+  }
+  return [...first.values()];
+}
+
+module.exports = { selectLatestBySale, selectFirstBySale };

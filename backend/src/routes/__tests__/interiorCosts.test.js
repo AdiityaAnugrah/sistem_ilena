@@ -37,7 +37,7 @@ describe('Interior print/email normalized costs', () => {
     const sale = { nama_customer: 'Fixture', pakai_ppn: 0, biaya_assembly: 100000, biaya_kirim: 200000, items: [{ qty: 2, subtotal: 1000000, harga_satuan: 500000 }] };
     const invoice = { nomor_invoice: 'INV-FIXTURE', tanggal: '2026-10-30', penjualan_interior_id: 1, surat_jalan_ids: '[1]', penjualan: sale };
     fixture.models.InvoiceInterior.findByPk = async () => ({ toJSON: () => invoice });
-    fixture.models.SuratJalanInterior.findAll = async () => [{ nomor_surat: 'SJ-FIXTURE', items: [{ qty_kirim: 1, item: { qty: 2, subtotal: 1000000, harga_satuan: 500000 } }] }];
+    fixture.models.SuratJalanInterior.findAll = async () => [{ id: 1, penjualan_interior_id: 1, nomor_surat: 'SJ-FIXTURE', items: [{ qty_kirim: 1, item: { qty: 2, subtotal: 1000000, harga_satuan: 500000 } }] }];
     const result = await fixture.call(type === 'print' ? 'get' : 'post', `/invoice-interior/:id/${type}`, { email: 'fixture@example.test' });
     expect(result.status).toBe(200);
     expect(normalized.penjualan).toMatchObject({ biaya_assembly: 50000, biaya_kirim: 100000 });

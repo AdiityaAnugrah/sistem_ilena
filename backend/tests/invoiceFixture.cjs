@@ -21,6 +21,18 @@ function invoiceFixture(root, routeName, options = {}) {
     toJSON() { return { ...this }; },
   };
   const models = new Proxy({}, { get(target, name) {
+    if (name === 'sequelize') {
+      if (!target[name]) {
+        let tail = Promise.resolve();
+        target[name] = { transaction: async (_options, work) => {
+          const previous = tail;
+          let unlock; tail = new Promise(resolve => { unlock = resolve; });
+          await previous;
+          try { return await work({ LOCK: { UPDATE: 'UPDATE' } }); } finally { unlock(); }
+        } };
+      }
+      return target[name];
+    }
     if (!target[name]) target[name] = {
       findByPk: async () => name === 'ProformaInvoice' ? proforma : sale,
       findOne: async () => null,
@@ -30,6 +42,8 @@ function invoiceFixture(root, routeName, options = {}) {
     };
     return target[name];
   } });
+  models.SuratJalanInterior.findAll = async () => [{ id: 1, penjualan_interior_id: 1,
+    items: [{ qty_kirim: 1, item: { id: 1, penjualan_interior_id: 1, qty: 1, harga_satuan: 100, subtotal: 100 } }] }];
   const filename = path.join(root, 'backend/src/routes', `${routeName}.js`);
   // Dependencies stay in the actual workspace when loading backup/rollback source trees.
   const localRequire = createRequire(path.resolve(__dirname, '../src/routes', `${routeName}.js`));

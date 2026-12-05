@@ -69,7 +69,7 @@ test('leap date is valid, no lower bound discards opening invoices', async () =>
 test('one shipment query serves many invoices without caching across requests', async () => {
   const m = models(); let calls = 0;
   m.InvoiceInterior.findAll = async () => [invoice({ surat_jalan_interior_id: 1 }), invoice({ id: 2, surat_jalan_interior_id: 2 })];
-  m.SuratJalanInterior.findAll = async () => { calls++; return [1, 2].map(id => ({ id, items: [{ qty_kirim: 1, item: sale.items[0] }] })); };
+  m.SuratJalanInterior.findAll = async () => { calls++; return [1, 2].map(id => ({ id, items: [{ qty_kirim: 1, item: { ...sale.items[0], qty: 1001, subtotal: Number(sale.items[0].harga_satuan) * 1001 } }] })); };
   const r = route('piutangUsaha', m);
   expect((await invoke(r, '/rekap', { sumber: 'INTERIOR' })).summary.debit).toBe(40000);
   expect(calls).toBe(1);
@@ -162,9 +162,10 @@ test('large shipment sets use bounded batches and preserve every invoice amount'
   const sizes = [];
   const finance = createInteriorFinance({ SuratJalanInterior: { findAll: async options => {
     const ids = options.where.id[Op.in]; sizes.push(ids.length);
-    return ids.map(id => ({ id, items: [{ qty_kirim: 1, item: sale.items[0] }] }));
+    return ids.map(id => ({ id, items: [{ qty_kirim: 1, item: { ...sale.items[0], qty: 1001, subtotal: 20000 * 1001 } }] }));
   } } });
-  const invoices = Array.from({ length: 1001 }, (_, i) => invoice({ id: i + 1, surat_jalan_interior_id: i + 1 }));
+  const invoices = Array.from({ length: 1001 }, (_, i) => invoice({ id: i + 1, surat_jalan_interior_id: i + 1,
+    penjualan: { ...sale, items: [{ ...sale.items[0], qty: 1001, subtotal: 20000 * 1001 }] } }));
   const amount = await finance.prepareInvoiceAmounts(invoices);
   const values = await Promise.all(invoices.map(amount));
   expect(sizes).toEqual([500, 500, 1]);

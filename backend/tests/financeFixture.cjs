@@ -9,9 +9,16 @@ const modelNames = ['ChartOfAccount', 'PenjualanOffline', 'PenjualanOfflineItem'
 function models() {
   const result = Object.fromEntries(modelNames.map(name => [name, {
     findAll: async () => [], findAndCountAll: async () => ({ count: 0, rows: [] }),
-    count: async () => 0, findOrCreate: async () => [{}, false],
+    count: async () => 0, findOne: async () => null, findOrCreate: async () => [{}, false],
   }]));
-  result.sequelize = { fn: (...args) => args, col: value => value };
+  let tail = Promise.resolve();
+  result.sequelize = { fn: (...args) => args, col: value => value,
+    transaction: async (_options, work) => {
+      const previous = tail; let unlock; tail = new Promise(resolve => { unlock = resolve; });
+      await previous;
+      try { return await work({ LOCK: { UPDATE: 'UPDATE' } }); } finally { unlock(); }
+    },
+  };
   return result;
 }
 function route(name, m, sourceRoot = root) {

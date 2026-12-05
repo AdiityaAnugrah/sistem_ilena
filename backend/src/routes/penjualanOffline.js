@@ -1,4 +1,5 @@
 const express = require('express');
+const { lockedSale, sameFinancialItems, fail } = require('../utils/documentGuards');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
@@ -486,51 +487,60 @@ router.get('/:id/pembayaran/:pembayaranId/bukti', authenticate, async (req, res)
 // PUT /api/penjualan-offline/:id
 router.put('/:id', authenticate, async (req, res) => {
   try {
-    const penjualan = await PenjualanOffline.findByPk(req.params.id);
-    if (!penjualan) return res.status(404).json({ message: 'Data tidak ditemukan' });
+    await lockedSale(sequelize, PenjualanOffline, req.params.id, async (penjualan, transaction) => {
+      let replaceItems = req.body.items !== undefined;
+      if (replaceItems) {
+        const issued = await Invoice.findOne({ where: { penjualan_offline_id: penjualan.id }, transaction });
+        if (issued) {
+          const saved = await PenjualanOfflineItem.findAll({ where: { penjualan_offline_id: penjualan.id }, transaction });
+          if (!sameFinancialItems(saved, req.body.items)) throw fail('Nilai barang sudah terkunci oleh invoice terbit. Gunakan koreksi dokumen, bukan edit penjualan.');
+          replaceItems = false;
+        }
+      }
 
-    const {
-      nama_penerima, no_hp_penerima, no_po, tanggal, nama_npwp, no_npwp,
-      pengirim_provinsi_id, pengirim_kabupaten_id, pengirim_kecamatan_id, pengirim_kelurahan_id, pengirim_detail, pengirim_kode_pos,
-      tagihan_sama_pengirim, tagihan_provinsi_id, tagihan_kabupaten_id, tagihan_kecamatan_id, tagihan_kelurahan_id, tagihan_detail, tagihan_kode_pos,
-      items, status,
-    } = req.body;
+      const {
+        nama_penerima, no_hp_penerima, no_po, tanggal, nama_npwp, no_npwp,
+        pengirim_provinsi_id, pengirim_kabupaten_id, pengirim_kecamatan_id, pengirim_kelurahan_id, pengirim_detail, pengirim_kode_pos,
+        tagihan_sama_pengirim, tagihan_provinsi_id, tagihan_kabupaten_id, tagihan_kecamatan_id, tagihan_kelurahan_id, tagihan_detail, tagihan_kode_pos,
+        items, status,
+      } = req.body;
 
-    await penjualan.update({
-      nama_penerima, no_hp_penerima, no_po, tanggal, nama_npwp, no_npwp,
-      pengirim_provinsi_id, pengirim_kabupaten_id, pengirim_kecamatan_id, pengirim_kelurahan_id, pengirim_detail,
-      pengirim_kode_pos: pengirim_kode_pos || null,
-      tagihan_sama_pengirim: tagihan_sama_pengirim ? 1 : 0,
-      tagihan_provinsi_id: tagihan_sama_pengirim ? pengirim_provinsi_id : tagihan_provinsi_id,
-      tagihan_kabupaten_id: tagihan_sama_pengirim ? pengirim_kabupaten_id : tagihan_kabupaten_id,
-      tagihan_kecamatan_id: tagihan_sama_pengirim ? pengirim_kecamatan_id : tagihan_kecamatan_id,
-      tagihan_kelurahan_id: tagihan_sama_pengirim ? pengirim_kelurahan_id : tagihan_kelurahan_id,
-      tagihan_detail: tagihan_sama_pengirim ? pengirim_detail : tagihan_detail,
-      tagihan_kode_pos: tagihan_sama_pengirim ? (pengirim_kode_pos || null) : (tagihan_kode_pos || null),
-      status: status || penjualan.status,
+      await penjualan.update({
+        nama_penerima, no_hp_penerima, no_po, tanggal, nama_npwp, no_npwp,
+        pengirim_provinsi_id, pengirim_kabupaten_id, pengirim_kecamatan_id, pengirim_kelurahan_id, pengirim_detail,
+        pengirim_kode_pos: pengirim_kode_pos || null,
+        tagihan_sama_pengirim: tagihan_sama_pengirim ? 1 : 0,
+        tagihan_provinsi_id: tagihan_sama_pengirim ? pengirim_provinsi_id : tagihan_provinsi_id,
+        tagihan_kabupaten_id: tagihan_sama_pengirim ? pengirim_kabupaten_id : tagihan_kabupaten_id,
+        tagihan_kecamatan_id: tagihan_sama_pengirim ? pengirim_kecamatan_id : tagihan_kecamatan_id,
+        tagihan_kelurahan_id: tagihan_sama_pengirim ? pengirim_kelurahan_id : tagihan_kelurahan_id,
+        tagihan_detail: tagihan_sama_pengirim ? pengirim_detail : tagihan_detail,
+        tagihan_kode_pos: tagihan_sama_pengirim ? (pengirim_kode_pos || null) : (tagihan_kode_pos || null),
+        status: status || penjualan.status,
+      }, { transaction });
+
+      if (replaceItems) {
+        await PenjualanOfflineItem.destroy({ where: { penjualan_offline_id: penjualan.id }, transaction });
+        const itemsData = items.map(item => ({
+          penjualan_offline_id: penjualan.id,
+          barang_id: item.barang_id,
+          varian_nama: item.varian_nama || null,
+          varian_id: item.varian_id || null,
+          qty: item.qty,
+          harga_satuan: item.harga_satuan,
+          diskon: item.diskon || 0,
+          subtotal: money(item.qty * item.harga_satuan * (1 - Math.max(0, item.diskon || 0) / 100)),
+        }));
+        await PenjualanOfflineItem.bulkCreate(itemsData, { transaction });
+      }
     });
 
-    if (items) {
-      await PenjualanOfflineItem.destroy({ where: { penjualan_offline_id: penjualan.id } });
-      const itemsData = items.map(item => ({
-        penjualan_offline_id: penjualan.id,
-        barang_id: item.barang_id,
-        varian_nama: item.varian_nama || null,
-        varian_id: item.varian_id || null,
-        qty: item.qty,
-        harga_satuan: item.harga_satuan,
-        diskon: item.diskon || 0,
-        subtotal: money(item.qty * item.harga_satuan * (1 - Math.max(0, item.diskon || 0) / 100)),
-      }));
-      await PenjualanOfflineItem.bulkCreate(itemsData);
-    }
-
-    await logAction(req.user.id, 'UPDATE_PENJUALAN_OFFLINE', `ID: ${penjualan.id}`, req.ip);
-    emitDataUpdated(`penjualan-offline:${penjualan.id}`, { updatedBy: req.user.id });
+    await logAction(req.user.id, 'UPDATE_PENJUALAN_OFFLINE', `ID: ${req.params.id}`, req.ip);
+    emitDataUpdated(`penjualan-offline:${req.params.id}`, { updatedBy: req.user.id });
     emitDataUpdated('penjualan-offline-list', { updatedBy: req.user.id });
     return res.json({ message: 'Data berhasil diupdate' });
   } catch (err) {
-    return res.status(500).json({ message: 'Server error', error: err.message });
+    return res.status(err.status || 500).json({ message: err.status ? err.message : 'Server error', error: err.message });
   }
 });
 
@@ -568,32 +578,34 @@ router.post('/:id/surat-jalan', authenticate, async (req, res) => {
 router.post('/:id/invoice', authenticate, async (req, res) => {
   try {
     const { tanggal, jatuh_tempo } = resolveInvoiceDates(req.body);
-    const penjualan = await PenjualanOffline.findByPk(req.params.id);
-    if (!penjualan) return res.status(404).json({ message: 'Data tidak ditemukan' });
-    if (penjualan.tipe !== 'PENJUALAN') {
-      return res.status(400).json({ message: 'Invoice hanya untuk tipe PENJUALAN' });
-    }
+    const inv = await lockedSale(sequelize, PenjualanOffline, req.params.id, async (penjualan, transaction) => {
+      const existing = await Invoice.findOne({ where: { penjualan_offline_id: penjualan.id }, transaction, order: [['tanggal', 'ASC'], ['id', 'ASC']] });
+      if (existing) throw fail('Invoice penjualan ini sudah terbit. Buka/cetak invoice yang ada.');
+      if (penjualan.tipe !== 'PENJUALAN') {
+        throw fail('Invoice hanya untuk tipe PENJUALAN', 400);
+      }
 
-    const nomor_invoice = await generateNomorInvoice(penjualan.faktur, tanggal, penjualan.is_test === 1);
-    const ppn_persen = [0, 10, 11].includes(Number(req.body.ppn_persen)) ? Number(req.body.ppn_persen) : 0;
+      const nomor_invoice = await generateNomorInvoice(penjualan.faktur, tanggal, penjualan.is_test === 1, transaction);
+      const ppn_persen = [0, 10, 11].includes(Number(req.body.ppn_persen)) ? Number(req.body.ppn_persen) : 0;
 
-    const inv = await Invoice.create({
-      penjualan_offline_id: penjualan.id,
-      nomor_invoice,
-      tanggal,
-      jatuh_tempo,
-      ppn_persen,
-      catatan: req.body.catatan || null,
-      created_by: req.user.id,
+      return Invoice.create({
+        penjualan_offline_id: penjualan.id,
+        nomor_invoice,
+        tanggal,
+        jatuh_tempo,
+        ppn_persen,
+        catatan: req.body.catatan || null,
+        created_by: req.user.id,
+      }, { transaction });
     });
 
-    await recalculateStatusOffline(penjualan.id);
+    await recalculateStatusOffline(req.params.id);
     emitDataUpdated('penjualan-offline-list', { updatedBy: req.user.id });
-    await logAction(req.user.id, 'BUAT_INVOICE', `Nomor: ${nomor_invoice}`, req.ip);
-    emitDataUpdated(`penjualan-offline:${penjualan.id}`, { updatedBy: req.user.id });
-    return res.status(201).json({ id: inv.id, nomor_invoice, message: 'Invoice berhasil dibuat' });
+    await logAction(req.user.id, 'BUAT_INVOICE', `Nomor: ${inv.nomor_invoice}`, req.ip);
+    emitDataUpdated(`penjualan-offline:${req.params.id}`, { updatedBy: req.user.id });
+    return res.status(201).json({ id: inv.id, nomor_invoice: inv.nomor_invoice, message: 'Invoice berhasil dibuat' });
   } catch (err) {
-    return res.status(err.status || 500).json({ message: err.status === 400 ? err.message : 'Server error', error: err.message });
+    return res.status(err.status || 500).json({ message: err.status ? err.message : 'Server error', error: err.message });
   }
 });
 

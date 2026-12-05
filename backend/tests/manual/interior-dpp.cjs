@@ -21,7 +21,7 @@ async function check() {
     const sale = { id: 1, pakai_ppn: rate ? 1 : 0, ppn_persen: rate || null, faktur: rate ? 'FAKTUR' : 'NON_FAKTUR', items: [item], biaya_assembly: assembly, biaya_kirim: delivery };
     const inv = { id: 1, penjualan_interior_id: 1, nomor_invoice: 'INV-TEST', tanggal: '2025-12-29', surat_jalan_ids: '[1]', penjualan: sale };
     fixture.models.InvoiceInterior.findByPk = async () => ({ toJSON: () => inv });
-    fixture.models.SuratJalanInterior.findAll = async () => [{ nomor_surat: 'SJ-TEST', items: [{ item, qty_kirim: shipped }] }];
+    fixture.models.SuratJalanInterior.findAll = async () => [{ id: 1, penjualan_interior_id: 1, nomor_surat: 'SJ-TEST', items: [{ item, qty_kirim: shipped }] }];
     fixture.models.PenjualanInteriorItem.findAll = async () => [item];
     const print = await fixture.call('get', '/invoice-interior/:id/print');
     assert.equal(print.status, 200);

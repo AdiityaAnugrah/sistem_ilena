@@ -31,7 +31,7 @@ test('Display unpaid card and row both subtract payments and include invoice VAT
 test('same-day incoming advance remains after earlier same-day invoice usage', async () => {
   const m = models(); const p = sale();
   m.InvoiceInterior.findAll = async () => [{ id: 1, penjualan_interior_id: 1, tanggal: '2026-01-11', nomor_invoice: 'INV', surat_jalan_interior_id: 1, penjualan: p }];
-  m.SuratJalanInterior.findAll = async () => [{ items: [{ qty_kirim: 1, item: { qty: 1, harga_satuan: 50000, subtotal: 50000 } }] }];
+  m.SuratJalanInterior.findAll = async () => [{ id: 1, penjualan_interior_id: 1, items: [{ qty_kirim: 1, item: { qty: 1, harga_satuan: 50000, subtotal: 50000 } }] }];
   m.PembayaranInterior.findAll = async () => [
     { id: 1, penjualan_interior_id: 1, tanggal: '2026-01-10', jumlah: 100000, tipe: 'DP', penjualan: p },
     { id: 2, penjualan_interior_id: 1, tanggal: '2026-01-11', jumlah: 100000, tipe: 'DP', penjualan: p },

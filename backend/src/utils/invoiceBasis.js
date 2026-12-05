@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { selectLatestBySale } = require('./financialDocuments');
+const { selectLatestBySale, selectFirstBySale } = require('./financialDocuments');
 const { createInteriorFinance } = require('./interiorFinance');
 const { buildEffectiveInteriorInvoices, subInvoiceTerms } = require('./interiorReceivables');
 const { buildOnlineJournal } = require('./onlineJournal');
@@ -135,7 +135,7 @@ function createInvoiceBasis(models) {
           }
         }
         effective = await buildEffectiveInteriorInvoices(cutoffInvoices, selectedSubs, includeInteriorHistory ? row => cachedAmounts.get(Number(row.id)) : amount);
-      } else effective = selectLatestBySale(cutoffInvoices, 'penjualan_offline_id');
+      } else effective = selectFirstBySale(cutoffInvoices, 'penjualan_offline_id');
       const sourceDocuments = [];
       for (const invoice of effective) {
         const amount = sumber === 'INTERIOR' ? await finance.invoiceInteriorAmount(invoice) : (() => {

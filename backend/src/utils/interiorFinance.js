@@ -4,62 +4,58 @@ const { interiorItemAmounts, interiorGoodsAmounts } = require('./interiorVat');
 const money = v => Math.round(Number(v || 0));
 const customerKey = name => String(name || 'Tanpa Nama').trim().toLowerCase().replace(/\s+/g, ' ');
 
-function createInteriorFinance({ SuratJalanInterior, SuratJalanInteriorItem, PenjualanInteriorItem }) {
-  function shipmentIds(inv) {
-    if (inv.surat_jalan_ids) {
-      try {
-        const ids = JSON.parse(inv.surat_jalan_ids);
-        return Array.isArray(ids) ? ids.map(Number).filter(id => Number.isInteger(id) && id > 0) : [];
-      } catch { return []; }
-    }
-    return inv.surat_jalan_interior_id ? [Number(inv.surat_jalan_interior_id)] : [];
-  }
+function createInteriorFinance({ SuratJalanInterior, SuratJalanInteriorItem, PenjualanInteriorItem, InvoiceInterior }) {
+  const { shipmentIds, validateShipments, validateShipmentQuantities, fail } = require('./documentGuards');
 
   async function prepareInvoiceAmounts(invoices) {
-    const ids = [...new Set(invoices.flatMap(shipmentIds))];
-    if (!ids.length || (ids.length === 1 && invoices.length === 1)) return invoiceInteriorAmount;
+    const context = new Map(invoices.filter(row => !row._ledgerAmount).map(row => [Number(row.id) || row, row]));
+    const parents = new Map(invoices.filter(row => row.penjualan).map(row => [Number(row.penjualan_interior_id || row.penjualan.id), row.penjualan]));
+    const costProjects = [...parents].filter(([, sale]) => Number(sale.biaya_assembly || 0) || Number(sale.biaya_kirim || 0)).map(([id]) => id);
+    // Cost shares are fixed by issuance id, not the current report cutoff/date.
+    if (InvoiceInterior && costProjects.length) {
+      const siblings = await InvoiceInterior.findAll({ where: { penjualan_interior_id: { [Op.in]: costProjects } },
+        attributes: ['id', 'penjualan_interior_id', 'surat_jalan_ids', 'surat_jalan_interior_id', 'tanggal'] });
+      for (const row of siblings) if (!context.has(Number(row.id))) context.set(Number(row.id), { ...(row.toJSON ? row.toJSON() : row), penjualan: parents.get(Number(row.penjualan_interior_id)) });
+    }
+    const ids = [...new Set([...context.values()].flatMap(shipmentIds))];
     const shipments = new Map();
-    // Chunk the IN clause, not the historical ledger: opening balances need all prior events.
     for (let offset = 0; offset < ids.length; offset += 500) {
-      const rows = await SuratJalanInterior.findAll({
-        where: { id: { [Op.in]: ids.slice(offset, offset + 500) } },
-        include: [{ model: SuratJalanInteriorItem, as: 'items', include: [{ model: PenjualanInteriorItem, as: 'item' }] }],
-      });
+      const rows = await SuratJalanInterior.findAll({ where: { id: { [Op.in]: ids.slice(offset, offset + 500) } },
+        include: [{ model: SuratJalanInteriorItem, as: 'items', include: [{ model: PenjualanInteriorItem, as: 'item' }] }] });
       for (const row of rows) shipments.set(Number(row.id), row);
     }
-    return inv => invoiceInteriorAmount(inv, shipments);
-  }
-
-  async function invoiceInteriorAmount(inv, shipments) {
-    if (inv._ledgerAmount) return inv._ledgerAmount;
-    const ids = shipmentIds(inv);
-
-    let subtotal = 0;
-    let invoiceGross = 0;
-    if (ids.length > 0) {
-      const sjs = shipments ? ids.map(id => shipments.get(id)).filter(Boolean) : await SuratJalanInterior.findAll({
-        where: { id: { [Op.in]: ids } },
-        include: [{ model: SuratJalanInteriorItem, as: 'items', include: [{ model: PenjualanInteriorItem, as: 'item' }] }],
-      });
-      for (const sj of sjs) {
-        for (const sjItem of (sj.items || [])) {
-          const amount = interiorItemAmounts(sjItem.item, inv.penjualan, sjItem.qty_kirim);
-          subtotal += amount.subtotal;
-          invoiceGross += amount.total;
-        }
+    const amounts = new Map(), cumulative = new Map(), allocated = new Map(), claimed = new Map();
+    const ordered = [...context.entries()].sort((a, b) => Number(a[1].id || 0) - Number(b[1].id || 0));
+    for (const [key, inv] of ordered) {
+      const saleId = Number(inv.penjualan_interior_id || inv.penjualan?.id), references = shipmentIds(inv);
+      validateShipments(references, [...shipments.values()], saleId);
+      for (const id of references) {
+        const claim = saleId + ':' + id;
+        if (claimed.has(claim)) throw fail('Surat Jalan dipakai pada lebih dari satu invoice. Periksa dokumen.', 422);
+        claimed.set(claim, true);
       }
-    } else {
-      const goods = interiorGoodsAmounts(inv.penjualan?.items || [], inv.penjualan);
-      subtotal = goods.subtotal;
-      invoiceGross = goods.total;
+      const goods = references.length ? references.flatMap(id => shipments.get(id).items).reduce((sum, row) => {
+        const value = interiorItemAmounts(row.item, inv.penjualan, row.qty_kirim);
+        return { subtotal: sum.subtotal + value.subtotal, total: sum.total + value.total };
+      }, { subtotal: 0, total: 0 }) : interiorGoodsAmounts(inv.penjualan?.items || [], inv.penjualan);
+      const goodsBase = Number(goods.subtotal);
+      const subtotal = money(goodsBase), total = money(goods.total), previous = cumulative.get(saleId) || 0;
+      const before = allocated.get(saleId) || { biaya_assembly: 0, biaya_kirim: 0 };
+      const after = invoiceCosts(inv.penjualan, previous + goodsBase);
+      const costs = { biaya_assembly: after.biaya_assembly - before.biaya_assembly, biaya_kirim: after.biaya_kirim - before.biaya_kirim };
+      costs.total = costs.biaya_assembly + costs.biaya_kirim;
+      cumulative.set(saleId, previous + goodsBase);
+      allocated.set(saleId, after);
+      amounts.set(key, { subtotal: subtotal + costs.total, ppn: total - subtotal, total: total + costs.total, costs });
     }
-
-    subtotal = money(subtotal);
-    const ppn = money(invoiceGross) - money(subtotal);
-    const costs = invoiceCosts(inv.penjualan, subtotal);
-    return { subtotal: subtotal + costs.total, ppn, total: money(subtotal + ppn + costs.total) };
+    validateShipmentQuantities(ids.map(id => shipments.get(id)).filter(Boolean));
+    return inv => inv._ledgerAmount || amounts.get(Number(inv.id) || inv);
   }
 
+  async function invoiceInteriorAmount(inv) {
+    if (inv._ledgerAmount) return inv._ledgerAmount;
+    return (await prepareInvoiceAmounts([inv]))(inv);
+  }
 
   async function buildInteriorAdvanceState(interiorInvoices, interiorPayments) {
     const byPenjualan = new Map();

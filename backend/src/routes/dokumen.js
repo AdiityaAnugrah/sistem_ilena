@@ -1,3 +1,5 @@
+const { lockedSale, shipmentIds: validatedShipmentIds } = require('../utils/documentGuards');
+const documentFinance = require('../utils/interiorFinance').createInteriorFinance(require('../models'));
 const { isNonFaktur, documentNumber } = require('../utils/documentIdentity');
 const express = require('express');
 const { Op } = require('sequelize');
@@ -446,42 +448,50 @@ router.post('/proforma/:id/email', authenticate, async (req, res) => {
 });
 
 async function fetchSubInvoice(id) {
-  const proforma = await ProformaInvoice.findByPk(id, {
-    include: [{
-      model: PenjualanInterior, as: 'penjualan',
-      include: [
+  const header = await ProformaInvoice.findByPk(id, { attributes: ['penjualan_interior_id'] });
+  if (!header) return null;
+  let issued = false;
+  const document = await lockedSale(sequelize, PenjualanInterior, header.penjualan_interior_id, async (_sale, transaction) => {
+    const proforma = await ProformaInvoice.findByPk(id, {
+      transaction, lock: transaction.LOCK.UPDATE,
+      include: [{
+        model: PenjualanInterior, as: 'penjualan',
+        include: [
         { model: PenjualanInteriorItem, as: 'items' },
         { model: Provinsi, as: 'alamatProvinsi' },
         { model: Kabupaten, as: 'alamatKabupaten' },
         { model: Kecamatan, as: 'alamatKecamatan' },
         { model: Kelurahan, as: 'alamatKelurahan' },
         { model: SuratJalanInterior, as: 'suratJalans', attributes: ['id', 'nomor_surat'] },
-      ],
-    }],
+        ],
+      }],
+    });
+    if (!proforma) return null;
+    const defaultJatuhTempo = resolveInvoiceDates({ tanggal: proforma.tanggal }).jatuh_tempo;
+    if (!proforma.nomor_sub_invoice) {
+      const faktur = proforma.penjualan?.faktur || 'NON_FAKTUR';
+      const nomor = await generateNomorInvoice(faktur, proforma.tanggal, proforma.penjualan?.is_test === 1, transaction);
+      await proforma.update({ nomor_sub_invoice: nomor, jatuh_tempo: proforma.jatuh_tempo || defaultJatuhTempo }, { transaction });
+      issued = true;
+    } else if (!proforma.jatuh_tempo) {
+      await proforma.update({ jatuh_tempo: defaultJatuhTempo }, { transaction });
+    }
+    const data = proforma.toJSON();
+
+    // Resolve surat jalan nomors from sub_invoice_sj_ids
+    let sjNomors = [];
+    if (data.sub_invoice_sj_ids) {
+      try {
+        const sjIds = JSON.parse(data.sub_invoice_sj_ids).map(Number);
+        const allSjs = data.penjualan?.suratJalans || [];
+        sjNomors = allSjs.filter(sj => sjIds.includes(sj.id)).map(sj => sj.nomor_surat);
+      } catch { /* ignore */ }
+    }
+
+    return { html: generateHTMLSubInvoice(data, sjNomors), nomor: documentNumber(data.nomor_sub_invoice, data.penjualan), unbranded: isNonFaktur(data.penjualan), tanggal: data.tanggal, jatuh_tempo: data.jatuh_tempo, nama: data.penjualan?.nama_customer };
   });
-  if (!proforma) return null;
-  const defaultJatuhTempo = resolveInvoiceDates({ tanggal: proforma.tanggal }).jatuh_tempo;
-  if (!proforma.nomor_sub_invoice) {
-    const faktur = proforma.penjualan?.faktur || 'NON_FAKTUR';
-    const nomor = await generateNomorInvoice(faktur, proforma.tanggal, proforma.penjualan?.is_test === 1);
-    await proforma.update({ nomor_sub_invoice: nomor, jatuh_tempo: proforma.jatuh_tempo || defaultJatuhTempo });
-    emitDataUpdated('penjualan-interior-list', {});
-  } else if (!proforma.jatuh_tempo) {
-    await proforma.update({ jatuh_tempo: defaultJatuhTempo });
-  }
-  const data = proforma.toJSON();
-
-  // Resolve surat jalan nomors from sub_invoice_sj_ids
-  let sjNomors = [];
-  if (data.sub_invoice_sj_ids) {
-    try {
-      const sjIds = JSON.parse(data.sub_invoice_sj_ids).map(Number);
-      const allSjs = data.penjualan?.suratJalans || [];
-      sjNomors = allSjs.filter(sj => sjIds.includes(sj.id)).map(sj => sj.nomor_surat);
-    } catch { /* ignore */ }
-  }
-
-  return { html: generateHTMLSubInvoice(data, sjNomors), nomor: documentNumber(data.nomor_sub_invoice, data.penjualan), unbranded: isNonFaktur(data.penjualan), tanggal: data.tanggal, jatuh_tempo: data.jatuh_tempo, nama: data.penjualan?.nama_customer };
+  if (issued) emitDataUpdated('penjualan-interior-list', {});
+  return document;
 }
 
 // PUT /api/dokumen/proforma/:id/sub-invoice/surat-jalan — simpan SJ IDs untuk sub invoice
@@ -707,14 +717,9 @@ router.get('/invoice-interior/:id/print', authenticatePrint, async (req, res) =>
     const data = inv.toJSON();
 
     // Resolve SJ IDs: prefer surat_jalan_ids array, fall back to single surat_jalan_interior_id
-    let sjIds = [];
-    if (data.surat_jalan_ids) {
-      try { sjIds = JSON.parse(data.surat_jalan_ids); } catch { sjIds = []; }
-    } else if (data.surat_jalan_interior_id) {
-      sjIds = [data.surat_jalan_interior_id];
-    }
+    const sjIds = validatedShipmentIds(data);
+    const financialAmount = await documentFinance.invoiceInteriorAmount(data);
 
-    // Load all referenced SJs
     const suratJalans = await SuratJalanInterior.findAll({
       where: { id: sjIds },
       include: [
@@ -775,7 +780,7 @@ router.get('/invoice-interior/:id/print', authenticatePrint, async (req, res) =>
     }
 
     const tax = interiorInvoiceTax(data.penjualan, suratJalans);
-    const costs = invoiceCosts(data.penjualan, tax.dpp);
+    const costs = financialAmount.costs;
     const normalized = {
       nomor_invoice: data.nomor_invoice,
       tanggal: data.tanggal,
@@ -806,7 +811,7 @@ router.get('/invoice-interior/:id/print', authenticatePrint, async (req, res) =>
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(html);
   } catch (err) {
-    return res.status(500).json({ message: 'Server error', error: err.message });
+    return res.status(err.status || 500).json({ message: err.status ? err.message : 'Server error', error: err.message });
   }
 });
 
@@ -819,8 +824,9 @@ router.post('/invoice-interior/:id/email', authenticate, async (req, res) => {
     const inv = await InvoiceInterior.findByPk(req.params.id, { include: [{ model: PenjualanInterior, as: 'penjualan', include: [{ model: PenjualanInteriorItem, as: 'items' }, { model: Provinsi, as: 'alamatProvinsi' }, { model: Kabupaten, as: 'alamatKabupaten' }, { model: Kecamatan, as: 'alamatKecamatan' }, { model: Kelurahan, as: 'alamatKelurahan' }] }] });
     if (!inv) return res.status(404).json({ message: 'Invoice Interior tidak ditemukan' });
     const data = inv.toJSON();
-    let sjIds = [];
-    if (data.surat_jalan_ids) { try { sjIds = JSON.parse(data.surat_jalan_ids); } catch { sjIds = []; } } else if (data.surat_jalan_interior_id) { sjIds = [data.surat_jalan_interior_id]; }
+    const sjIds = validatedShipmentIds(data);
+    const financialAmount = await documentFinance.invoiceInteriorAmount(data);
+
     const suratJalans = await SuratJalanInterior.findAll({ where: { id: sjIds }, include: [{ model: SuratJalanInteriorItem, as: 'items', include: [{ model: PenjualanInteriorItem, as: 'item' }] }] });
     const ppnPersen = data.penjualan.pakai_ppn && data.penjualan.ppn_persen ? parseInt(data.penjualan.ppn_persen) : 0;
     const rawItems = suratJalans.flatMap(sj => (sj.items || []).map(i => { const hb = parseFloat(i.item?.harga_satuan || 0); const hi = ppnPersen > 0 ? Math.round(hb * (1 + ppnPersen / 100)) : hb; return { barang: { id: i.item?.kode_barang, nama: i.item?.nama_barang }, qty: i.qty_kirim, harga_satuan: hi, subtotal: hi * i.qty_kirim }; }));
@@ -828,7 +834,7 @@ router.post('/invoice-interior/:id/email', authenticate, async (req, res) => {
     let invoiceItems = Array.from(mergeMap.values());
     if (invoiceItems.length === 0) { const pItems = await PenjualanInteriorItem.findAll({ where: { penjualan_interior_id: data.penjualan_interior_id } }); invoiceItems = pItems.map(i => { const hb = parseFloat(i.harga_satuan || 0); const hi = ppnPersen > 0 ? Math.round(hb * (1 + ppnPersen / 100)) : hb; return { barang: { id: i.kode_barang, nama: i.nama_barang }, qty: i.qty, harga_satuan: hi, subtotal: hi * i.qty }; }); }
     const tax = interiorInvoiceTax(data.penjualan, suratJalans);
-    const costs = invoiceCosts(data.penjualan, tax.dpp);
+    const costs = financialAmount.costs;
     const normalized = { nomor_invoice: data.nomor_invoice, tanggal: data.tanggal, jatuh_tempo: data.jatuh_tempo, catatan: data.catatan, ppn_persen: 0, interior_tax: tax, penjualan: { biaya_assembly: costs.biaya_assembly, biaya_kirim: costs.biaya_kirim, nama_penerima: data.penjualan.nama_customer, nama_npwp: data.penjualan.nama_pt_npwp, pengirim_detail: data.penjualan.alamat_detail, pengirimProvinsi: data.penjualan.alamatProvinsi, pengirimKabupaten: data.penjualan.alamatKabupaten, pengirimKecamatan: data.penjualan.alamatKecamatan, pengirimKelurahan: data.penjualan.alamatKelurahan, pengirim_kode_pos: data.penjualan.alamat_kode_pos, no_po: data.penjualan.no_po, no_npwp: data.penjualan.no_npwp, faktur: data.penjualan.faktur, suratJalans: suratJalans.map(sj => ({ nomor_surat: sj.nomor_surat })), items: invoiceItems } };
     const html = generateHTMLInvoice(normalized);
     const pdf = await htmlToPdf(html);
@@ -836,7 +842,7 @@ router.post('/invoice-interior/:id/email', authenticate, async (req, res) => {
     await sendDocumentEmail({ to: email, subject: `Invoice - ${nomor}`, tipeLabel: 'Invoice', nomor, unbranded: isNonFaktur(data.penjualan), namaCustomer: data.penjualan?.nama_customer, tanggal: data.tanggal, pdfBuffer: pdf, pdfFilename: `Invoice_${nomor.replace(/\//g, '-')}.pdf` });
     return res.json({ message: 'Email berhasil dikirim' });
   } catch (err) {
-    return res.status(500).json({ message: 'Gagal mengirim email', error: err.message });
+    return res.status(err.status || 500).json({ message: err.status ? err.message : 'Gagal mengirim email', error: err.message });
   }
 });
 

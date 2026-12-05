@@ -1,4 +1,5 @@
 const { validateInteriorTerms } = require('../utils/interiorTerm');
+const { lockedSale, shipmentIds, validateShipments, validateShipmentQuantities, fail } = require('../utils/documentGuards');
 const express = require('express');
 const multer = require('multer');
 const path = require('path');
@@ -172,7 +173,7 @@ router.post('/', authenticate, async (req, res) => {
     emitDataUpdated('penjualan-interior-list', { updatedBy: req.user.id });
     return res.status(201).json({ id: penjualan.id, message: 'Penjualan interior berhasil dibuat' });
   } catch (err) {
-    return res.status(err.status || 500).json({ message: err.status === 400 ? err.message : 'Server error', error: err.message });
+    return res.status(err.status || 500).json({ message: err.status ? err.message : 'Server error', error: err.message });
   }
 });
 
@@ -385,33 +386,40 @@ router.post('/:id/proforma', authenticate, async (req, res) => {
     emitDataUpdated(`penjualan-interior:${req.params.id}`, { updatedBy: req.user.id });
     return res.status(201).json({ id: proforma.id, nomor_proforma, total, message: 'Proforma berhasil dibuat' });
   } catch (err) {
-    return res.status(err.status || 500).json({ message: err.status === 400 ? err.message : 'Server error', error: err.message });
+    return res.status(err.status || 500).json({ message: err.status ? err.message : 'Server error', error: err.message });
   }
 });
 
 // PATCH /api/penjualan-interior/:id/proforma/:proformaId — update terms & catatan
 router.patch('/:id/proforma/:proformaId', authenticate, async (req, res) => {
   try {
-    const proforma = await ProformaInvoice.findOne({
-      where: { id: req.params.proformaId, penjualan_interior_id: req.params.id },
-      include: [{ model: PenjualanInterior, as: 'penjualan', include: [{ model: PenjualanInteriorItem, as: 'items' }] }],
-    });
-    if (!proforma) return res.status(404).json({ message: 'Proforma tidak ditemukan' });
+    await lockedSale(sequelize, PenjualanInterior, req.params.id, async (_sale, transaction) => {
+      const proforma = await ProformaInvoice.findOne({
+        where: { id: req.params.proformaId, penjualan_interior_id: req.params.id },
+        transaction, lock: transaction.LOCK.UPDATE,
+        include: [{ model: PenjualanInterior, as: 'penjualan', include: [{ model: PenjualanInteriorItem, as: 'items' }] }],
+      });
+      if (!proforma) throw fail('Proforma tidak ditemukan', 404);
+      if (String(proforma.nomor_sub_invoice || '').trim() && req.body.terms !== undefined) {
+        const saved = typeof proforma.terms === 'string' ? JSON.parse(proforma.terms) : proforma.terms;
+        if (JSON.stringify(saved) !== JSON.stringify(req.body.terms)) throw fail('Termin Sub-Invoice terbit sudah terkunci. Gunakan koreksi dokumen.');
+      }
 
-    if (req.body.terms !== undefined) validateInteriorTerms(proforma.penjualan, req.body.terms);
-    const terms = req.body.terms && req.body.terms.length > 0
+      if (req.body.terms !== undefined) validateInteriorTerms(proforma.penjualan, req.body.terms);
+      const terms = req.body.terms && req.body.terms.length > 0
       ? JSON.stringify(req.body.terms)
       : proforma.terms;
 
-    await proforma.update({
-      terms,
-      catatan: req.body.catatan !== undefined ? req.body.catatan : proforma.catatan,
+      await proforma.update({
+        terms,
+        catatan: req.body.catatan !== undefined ? req.body.catatan : proforma.catatan,
+      }, { transaction });
     });
 
     emitDataUpdated(`penjualan-interior:${req.params.id}`, { updatedBy: req.user.id });
     return res.json({ message: 'Proforma berhasil diupdate' });
   } catch (err) {
-    return res.status(err.status || 500).json({ message: err.status === 400 ? err.message : 'Server error', error: err.message });
+    return res.status(err.status || 500).json({ message: err.status ? err.message : 'Server error', error: err.message });
   }
 });
 
@@ -647,57 +655,59 @@ router.post('/:id/surat-jalan', authenticate, async (req, res) => {
 router.post('/:id/invoice', authenticate, async (req, res) => {
   try {
     const { tanggal: invTanggal, jatuh_tempo } = resolveInvoiceDates(req.body);
-    const penjualan = await PenjualanInterior.findByPk(req.params.id);
-    if (!penjualan) return res.status(404).json({ message: 'Data tidak ditemukan' });
+    const inv = await lockedSale(sequelize, PenjualanInterior, req.params.id, async (penjualan, transaction) => {
 
-    const { catatan, surat_jalan_ids } = req.body;
-    const sjIds = Array.isArray(surat_jalan_ids) ? surat_jalan_ids.filter(Boolean) : [];
-    if (sjIds.length === 0) return res.status(400).json({ message: 'Minimal 1 Surat Jalan wajib dipilih' });
+      const { catatan, surat_jalan_ids } = req.body;
+      const sjIds = shipmentIds({ surat_jalan_ids }, { strict: true });
+      const shipments = await SuratJalanInterior.findAll({ where: { id: { [Op.in]: sjIds }, penjualan_interior_id: penjualan.id }, transaction,
+        include: [{ model: SuratJalanInteriorItem, as: 'items', include: [{ model: PenjualanInteriorItem, as: 'item' }] }] });
+      validateShipments(sjIds, shipments, penjualan.id);
 
-    // Cek apakah ada SJ yang sudah dipakai di invoice lain
-    const existingInvoices = await InvoiceInterior.findAll({
-      where: { penjualan_interior_id: penjualan.id },
-      attributes: ['nomor_invoice', 'surat_jalan_interior_id', 'surat_jalan_ids'],
-    });
-    const usedSjIds = new Set();
-    for (const inv of existingInvoices) {
-      if (inv.surat_jalan_ids) {
-        try { JSON.parse(inv.surat_jalan_ids).forEach(id => usedSjIds.add(Number(id))); } catch { /* skip */ }
-      } else if (inv.surat_jalan_interior_id) {
-        usedSjIds.add(Number(inv.surat_jalan_interior_id));
+      // Cek apakah ada SJ yang sudah dipakai di invoice lain
+      const existingInvoices = await InvoiceInterior.findAll({
+        where: { penjualan_interior_id: penjualan.id },
+        attributes: ['nomor_invoice', 'surat_jalan_interior_id', 'surat_jalan_ids'],
+        transaction,
+      });
+      const usedSjIds = new Set();
+      for (const inv of existingInvoices) for (const id of shipmentIds(inv)) usedSjIds.add(id);
+      const duplicate = sjIds.find(id => usedSjIds.has(Number(id)));
+      if (duplicate) {
+        const conflictInv = existingInvoices.find(inv => {
+          if (inv.surat_jalan_ids) {
+            try { return JSON.parse(inv.surat_jalan_ids).map(Number).includes(Number(duplicate)); } catch { return false; }
+          }
+          return Number(inv.surat_jalan_interior_id) === Number(duplicate);
+        });
+        throw fail(`Surat Jalan sudah dipakai pada Invoice ${conflictInv?.nomor_invoice || 'lain'}`, 409);
       }
-    }
-    const duplicate = sjIds.find(id => usedSjIds.has(Number(id)));
-    if (duplicate) {
-      const conflictInv = existingInvoices.find(inv => {
-        if (inv.surat_jalan_ids) {
-          try { return JSON.parse(inv.surat_jalan_ids).map(Number).includes(Number(duplicate)); } catch { return false; }
-        }
-        return Number(inv.surat_jalan_interior_id) === Number(duplicate);
-      });
-      return res.status(400).json({
-        message: `Surat Jalan ini sudah digunakan pada Invoice ${conflictInv?.nomor_invoice || 'lain'}. Tidak boleh dibuat invoice duplikat.`,
-      });
-    }
-    const nomor_invoice = await generateNomorInvoice(penjualan.faktur, invTanggal, penjualan.is_test === 1);
-    const inv = await InvoiceInterior.create({
-      penjualan_interior_id: penjualan.id,
-      surat_jalan_interior_id: sjIds[0] || null, // backward compat: first SJ as primary
-      surat_jalan_ids: sjIds.length > 0 ? JSON.stringify(sjIds) : null,
-      nomor_invoice,
-      tanggal: invTanggal,
-      jatuh_tempo,
-      catatan: catatan || null,
-      created_by: req.user.id,
+      const billedIds = [...new Set([...usedSjIds, ...sjIds])];
+      const billedShipments = usedSjIds.size ? await SuratJalanInterior.findAll({
+        where: { id: { [Op.in]: billedIds }, penjualan_interior_id: penjualan.id }, transaction,
+        include: [{ model: SuratJalanInteriorItem, as: 'items', include: [{ model: PenjualanInteriorItem, as: 'item' }] }],
+      }) : shipments;
+      validateShipments(billedIds, billedShipments, penjualan.id);
+      validateShipmentQuantities(billedShipments);
+      const nomor_invoice = await generateNomorInvoice(penjualan.faktur, invTanggal, penjualan.is_test === 1, transaction);
+      return InvoiceInterior.create({
+        penjualan_interior_id: penjualan.id,
+        surat_jalan_interior_id: sjIds[0] || null, // backward compat: first SJ as primary
+        surat_jalan_ids: sjIds.length > 0 ? JSON.stringify(sjIds) : null,
+        nomor_invoice,
+        tanggal: invTanggal,
+        jatuh_tempo,
+        catatan: catatan || null,
+        created_by: req.user.id,
+      }, { transaction });
     });
 
-    await logAction(req.user.id, 'BUAT_INVOICE_INTERIOR', `Nomor: ${nomor_invoice}`, req.ip);
+    await logAction(req.user.id, 'BUAT_INVOICE_INTERIOR', `Nomor: ${inv.nomor_invoice}`, req.ip);
     await recalculateStatusInterior(req.params.id);
     emitDataUpdated('penjualan-interior-list', { updatedBy: req.user.id });
     emitDataUpdated(`penjualan-interior:${req.params.id}`, { updatedBy: req.user.id });
-    return res.status(201).json({ id: inv.id, nomor_invoice, message: 'Invoice interior berhasil dibuat' });
+    return res.status(201).json({ id: inv.id, nomor_invoice: inv.nomor_invoice, message: 'Invoice interior berhasil dibuat' });
   } catch (err) {
-    return res.status(err.status || 500).json({ message: err.status === 400 ? err.message : 'Server error', error: err.message });
+    return res.status(err.status || 500).json({ message: err.status ? err.message : 'Server error', error: err.message });
   }
 });
 

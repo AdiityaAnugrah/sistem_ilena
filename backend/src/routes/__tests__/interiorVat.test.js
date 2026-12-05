@@ -37,7 +37,7 @@ test.each(['piutangUsaha', 'transaksi'])('%s recognizes the same rounded invoice
   const fixture = invoiceFixture(root, route);
   fixture.models.ChartOfAccount.findOrCreate = async () => [{}];
   fixture.models.InvoiceInterior.findAll = async () => [{ id: 1, penjualan_interior_id: 1, tanggal: '2026-11-05', nomor_invoice: 'INV-FIXTURE', surat_jalan_ids: '[1]', penjualan: sale }];
-  fixture.models.SuratJalanInterior.findAll = async () => [{ items: [{ item, qty_kirim: 3 }] }];
+  fixture.models.SuratJalanInterior.findAll = async () => [{ id: 1, penjualan_interior_id: 1, items: [{ item, qty_kirim: 3 }] }];
   const result = await fixture.call('get', route === 'piutangUsaha' ? '/rekap' : '/');
   expect(result.status).toBe(200);
   if (route === 'piutangUsaha') expect(result.body.data[0].debit).toBe(33318);
