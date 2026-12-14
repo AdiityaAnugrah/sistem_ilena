@@ -9,6 +9,10 @@ async function migrateLunarea(db, apply = false) {
     pending.push('penjualan_offline.sumber:ENUM_LUNAREA');
     if (apply) await db.query("ALTER TABLE penjualan_offline MODIFY COLUMN sumber ENUM('OFFLINE','LUNAREA') NOT NULL DEFAULT 'OFFLINE'");
   }
+  if (!saleColumns.some(row => row.Field === 'ppn_persen_default')) {
+    pending.push('penjualan_offline.ppn_persen_default');
+    if (apply) await db.query('ALTER TABLE penjualan_offline ADD COLUMN ppn_persen_default TINYINT NOT NULL DEFAULT 0');
+  }
   if (!itemColumns.some(row => row.Field === 'nama_barang')) {
     pending.push('penjualan_offline_items.nama_barang');
     if (apply) await db.query('ALTER TABLE penjualan_offline_items ADD COLUMN nama_barang VARCHAR(150) NULL');
@@ -16,6 +20,14 @@ async function migrateLunarea(db, apply = false) {
   if (!itemColumns.some(row => row.Field === 'kode_barang')) {
     pending.push('penjualan_offline_items.kode_barang');
     if (apply) await db.query('ALTER TABLE penjualan_offline_items ADD COLUMN kode_barang VARCHAR(50) NULL');
+  }
+  if (!itemColumns.some(row => row.Field === 'deskripsi')) {
+    pending.push('penjualan_offline_items.deskripsi');
+    if (apply) await db.query('ALTER TABLE penjualan_offline_items ADD COLUMN deskripsi TEXT NULL');
+  }
+  if (!itemColumns.some(row => row.Field === 'berat_kg')) {
+    pending.push('penjualan_offline_items.berat_kg');
+    if (apply) await db.query('ALTER TABLE penjualan_offline_items ADD COLUMN berat_kg DECIMAL(10,2) NULL');
   }
   return { ready: apply || pending.length === 0, pending };
 }

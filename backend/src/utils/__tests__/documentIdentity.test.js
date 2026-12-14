@@ -39,6 +39,16 @@ test.each(['FAKTUR', 'NON_FAKTUR'])('Lunarea invoice keeps the correct transfer 
   }
 });
 
+test('Lunarea invoice prints manual variant, cm dimensions, and kg weight', () => {
+  const html = generateHTMLInvoice({ ...data('FAKTUR'), penjualan: { ...sale('FAKTUR'), sumber: 'LUNAREA', items: [{
+    nama_barang: 'Meja', kode_barang: 'M-1', varian_nama: 'Walnut', deskripsi: JSON.stringify({ dimensi: { asli: { panjang: '120', lebar: '60', tinggi: '75', satuan: 'cm' } } }),
+    berat_kg: 24, qty: 1, harga_satuan: 500000, subtotal: 500000,
+  }] } });
+  expect(html).toContain('(WALNUT)');
+  expect(html).toContain('Ukuran: 120 x 60 x 75 cm');
+  expect(html).toContain('Berat: 24 kg');
+});
+
 describe.each([generateHTMLInvoice, generateHTMLProforma, generateHTMLSubInvoice])('%p identity rendering', render => {
   test('NF has neutral header and number, no tax identity; customer and amount survive', () => {
     const html = render(data('NON_FAKTUR'));

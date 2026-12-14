@@ -7,6 +7,8 @@ const PenjualanOfflineItem = sequelize.define('penjualan_offline_items', {
   barang_id: { type: DataTypes.STRING(50), allowNull: false },
   nama_barang: { type: DataTypes.STRING(150), allowNull: true },
   kode_barang: { type: DataTypes.STRING(50), allowNull: true },
+  deskripsi: { type: DataTypes.TEXT, allowNull: true },
+  berat_kg: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
   varian_nama: { type: DataTypes.STRING(50), defaultValue: null },
   varian_id: { type: DataTypes.STRING(10), defaultValue: null },
   qty: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 1 },

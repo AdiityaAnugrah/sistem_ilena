@@ -29,7 +29,7 @@ function parseDimensi(deskripsi: any): string {
     if (d?.dimensi?.asli) {
       const { panjang, lebar, tinggi } = d.dimensi.asli;
       const parts = [panjang, lebar, tinggi].filter(v => v && Number(v) > 0);
-      if (parts.length > 0) return parts.join(' × ') + ' mm';
+      if (parts.length > 0) return parts.join(' × ') + ` ${d.dimensi.asli.satuan || 'mm'}`;
     }
   } catch { /* */ }
   return '';
@@ -526,6 +526,8 @@ export default function PenjualanOfflineDetail() {
     try {
       const res = await api.get(`/penjualan-lunarea/${id}`);
       setData(res.data);
+      const ppnDefault = Number(res.data?.ppn_persen_default || 0);
+      if (!res.data?.invoices?.length && (ppnDefault === 10 || ppnDefault === 11)) setInvPpn(ppnDefault);
     } finally {
       setLoading(false);
     }
@@ -1146,11 +1148,12 @@ export default function PenjualanOfflineDetail() {
                               {item.varian_nama}
                             </span>
                           )}
-                          {parseDimensi(item.barang?.deskripsi) && (
+                          {parseDimensi(item.deskripsi || item.barang?.deskripsi) && (
                             <span className="text-xs font-semibold font-mono px-1.5 py-0.5 rounded" style={{ background: '#eff6ff', color: '#1d4ed8' }}>
-                              {parseDimensi(item.barang?.deskripsi)}
+                              {parseDimensi(item.deskripsi || item.barang?.deskripsi)}
                             </span>
                           )}
+                          {Number(item.berat_kg) > 0 && <span className="text-xs font-semibold px-1.5 py-0.5 rounded" style={{ background: '#f1f5f9', color: '#475569' }}>Berat {item.berat_kg} kg</span>}
                           {(item.kode_barang || item.barang?.kode) && (
                             <span className="text-xs font-mono" style={{ color: '#94a3b8' }}>
                               {item.kode_barang || item.barang.kode}

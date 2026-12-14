@@ -37,6 +37,24 @@ test('Lunarea route keeps TEST users inside test rows and blocks cross-source/pr
   expect(await run('ADMIN', 'LUNAREA', 'LUNAREA', 1)).toMatchObject({ passed: false, code: 404 });
 });
 
+test('Lunarea sale stores selected Faktur VAT and manual product specifications', async () => {
+  const m = models(), saved = { parent: null, items: null };
+  m.PenjualanOffline.create = async values => { saved.parent = values; return { id: 22 }; };
+  m.PenjualanOfflineItem.bulkCreate = async values => { saved.items = values; };
+  const router = route('penjualanOffline', m), layer = router.stack.find(row => row.route?.path === '/' && row.route.methods.post);
+  const req = { baseUrl: '/api/penjualan-lunarea', params: {}, query: {}, user: { role: 'TEST', id: 5 }, ip: 'fixture', body: {
+    tipe: 'PENJUALAN', faktur: 'FAKTUR', ppn_persen: 10, nama_penerima: 'Fixture', no_hp_penerima: '0800', tanggal: '2026-12-14',
+    pengirim_detail: 'Alamat kirim', tagihan_detail: 'Alamat tagih', items: [{ nama_barang: 'Meja', kode_barang: 'M-1', varian_nama: 'Walnut',
+      deskripsi: '{"dimensi":{"asli":{"panjang":"120","lebar":"60","tinggi":"75","satuan":"cm"}}}', berat_kg: 24, qty: 1, harga_satuan: 500000, diskon: 0 }],
+  } };
+  const res = { code: 200, status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
+  await layer.route.stack.at(-1).handle(req, res);
+  expect(res.code).toBe(201);
+  expect(saved.parent).toMatchObject({ sumber: 'LUNAREA', ppn_persen_default: 10, is_test: 1, pengirim_detail: 'Alamat kirim', tagihan_detail: 'Alamat tagih' });
+  expect(saved.items[0]).toMatchObject({ nama_barang: 'Meja', kode_barang: 'M-1', varian_nama: 'Walnut', berat_kg: 24 });
+  expect(saved.items[0].deskripsi).toContain('satuan');
+});
+
 test.each(['REVIEW_REQUIRED', '', undefined])('unknown/missing website status %s creates no payment', async status => {
   const f = fixture(); expect((await f.call(payload(status))).code).toBe(422); expect(f.state.payments).toHaveLength(0);
 });

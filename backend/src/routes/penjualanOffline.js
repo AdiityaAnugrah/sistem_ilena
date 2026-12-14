@@ -239,19 +239,22 @@ router.post('/', authenticateScoped, async (req, res) => {
       nama_npwp, no_npwp,
       pengirim_provinsi_id, pengirim_kabupaten_id, pengirim_kecamatan_id, pengirim_kelurahan_id, pengirim_detail, pengirim_kode_pos,
       tagihan_sama_pengirim, tagihan_provinsi_id, tagihan_kabupaten_id, tagihan_kecamatan_id, tagihan_kelurahan_id, tagihan_detail, tagihan_kode_pos,
-      items,
+      items, ppn_persen,
     } = req.body;
 
     if (requestSource(req) === 'LUNAREA' && tipe !== 'PENJUALAN') return res.status(400).json({ message: 'Lunarea hanya menerima transaksi PENJUALAN' });
+    if (requestSource(req) === 'LUNAREA' && (!['FAKTUR', 'NON_FAKTUR'].includes(faktur) || (faktur === 'FAKTUR' && ![10, 11].includes(Number(ppn_persen))))) {
+      return res.status(400).json({ message: 'Faktur Pajak Lunarea wajib memilih PPN 10% atau 11%' });
+    }
     if (!items || items.length === 0) {
       return res.status(400).json({ message: 'Minimal 1 item produk wajib diisi' });
     }
-    if (requestSource(req) === 'LUNAREA' && items.some(item => !String(item.nama_barang || '').trim() || !Number.isInteger(Number(item.qty)) || Number(item.qty) <= 0 || !Number.isFinite(Number(item.harga_satuan)) || Number(item.harga_satuan) < 0 || Number(item.diskon || 0) < 0 || Number(item.diskon || 0) > 100)) {
-      return res.status(400).json({ message: 'Nama, kuantitas, harga, atau diskon barang Lunarea tidak valid' });
+    if (requestSource(req) === 'LUNAREA' && items.some(item => !String(item.nama_barang || '').trim() || !Number.isInteger(Number(item.qty)) || Number(item.qty) <= 0 || !Number.isFinite(Number(item.harga_satuan)) || Number(item.harga_satuan) < 0 || Number(item.diskon || 0) < 0 || Number(item.diskon || 0) > 100 || (item.berat_kg !== '' && item.berat_kg != null && (!Number.isFinite(Number(item.berat_kg)) || Number(item.berat_kg) < 0)))) {
+      return res.status(400).json({ message: 'Nama, kuantitas, harga, diskon, atau berat barang Lunarea tidak valid' });
     }
 
     const penjualan = await PenjualanOffline.create({
-      tipe, sumber: requestSource(req), faktur, nama_penerima, no_hp_penerima, no_po, tanggal,
+      tipe, sumber: requestSource(req), ppn_persen_default: requestSource(req) === 'LUNAREA' && faktur === 'FAKTUR' ? Number(ppn_persen) : 0, faktur, nama_penerima, no_hp_penerima, no_po, tanggal,
       nama_npwp, no_npwp,
       pengirim_provinsi_id, pengirim_kabupaten_id, pengirim_kecamatan_id, pengirim_kelurahan_id, pengirim_detail,
       pengirim_kode_pos: pengirim_kode_pos || null,
@@ -272,6 +275,8 @@ router.post('/', authenticateScoped, async (req, res) => {
       barang_id: requestSource(req) === 'LUNAREA' ? `LUNAREA-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` : item.barang_id,
       nama_barang: requestSource(req) === 'LUNAREA' ? String(item.nama_barang || '').trim() : null,
       kode_barang: requestSource(req) === 'LUNAREA' ? String(item.kode_barang || '').trim() : null,
+      deskripsi: requestSource(req) === 'LUNAREA' ? (item.deskripsi || null) : null,
+      berat_kg: requestSource(req) === 'LUNAREA' && item.berat_kg !== '' && item.berat_kg != null ? Number(item.berat_kg) : null,
       varian_nama: item.varian_nama || null,
       varian_id: item.varian_id || null,
       qty: item.qty,
@@ -628,7 +633,10 @@ router.post('/:id/invoice', authenticateScoped, async (req, res) => {
       }
 
       const nomor_invoice = await generateNomorInvoice(penjualan.faktur, tanggal, penjualan.is_test === 1, transaction);
-      const ppn_persen = [0, 10, 11].includes(Number(req.body.ppn_persen)) ? Number(req.body.ppn_persen) : 0;
+      const defaultPpn = requestSource(req) === 'LUNAREA' && penjualan.faktur === 'FAKTUR'
+        ? Number(penjualan.ppn_persen_default || 0) : 0;
+      const requestedPpn = req.body.ppn_persen !== undefined ? Number(req.body.ppn_persen) : defaultPpn;
+      const ppn_persen = penjualan.faktur === 'NON_FAKTUR' ? 0 : [0, 10, 11].includes(requestedPpn) ? requestedPpn : 0;
 
       return Invoice.create({
         penjualan_offline_id: penjualan.id,

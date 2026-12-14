@@ -596,7 +596,7 @@ const generateHTMLSuratJalan = (sj) => {
       const parsed = typeof deskripsi === 'string' ? JSON.parse(deskripsi) : deskripsi;
       const d = parsed?.dimensi?.asli;
       if (d && d.panjang && d.lebar && d.tinggi) {
-        return `${d.panjang} x ${d.lebar} x ${d.tinggi} mm`;
+        return `${d.panjang} x ${d.lebar} x ${d.tinggi} ${d.satuan || 'mm'}`;
       }
     } catch { /* ignored */ }
     return null;
@@ -605,7 +605,7 @@ const generateHTMLSuratJalan = (sj) => {
   // Rows for items
   const itemRows = items.map((item, index) => {
     const baseId = item.barang?.id || item.barang_id;
-    const kode = item.varian_id ? `${baseId}${item.varian_id}` : baseId;
+    const kode = item.kode_barang || (item.nama_barang ? '' : item.varian_id ? `${baseId}${item.varian_id}` : baseId);
     const namaDasar = (item.nama_barang || item.barang?.nama || '-').toUpperCase();
     const diskon = item.diskon || 0;
     const warnaHtml = item.varian_nama?.trim()
@@ -615,10 +615,11 @@ const generateHTMLSuratJalan = (sj) => {
     const spesialHtml = isSpesial
       ? `<span style="font-size:9px; color:#b45309; font-weight:700; background:#fef3c7; border-radius:3px; padding:1px 4px; white-space:nowrap;">[SPESIAL PRICE]</span>`
       : '';
-    const dimensiStr = parseDimensi(item.barang?.deskripsi);
+    const dimensiStr = parseDimensi(item.deskripsi || item.barang?.deskripsi);
     const dimensiHtml = dimensiStr
-      ? `<p class="m-0" style="font-size:10.6px; color:var(--muted);">${dimensiStr}</p>`
+      ? `<p class="m-0" style="font-size:10.6px; color:var(--muted);">Ukuran: ${dimensiStr}</p>`
       : '';
+    const beratHtml = Number(item.berat_kg) > 0 ? `<p class="m-0" style="font-size:10.6px; color:var(--muted);">Berat: ${item.berat_kg} kg</p>` : '';
 
     return `
       <tr>
@@ -629,6 +630,7 @@ const generateHTMLSuratJalan = (sj) => {
                   ${namaDasar} ${warnaHtml} ${spesialHtml}
               </p>
               ${dimensiHtml}
+              ${beratHtml}
           </td>
           <td class="text-center">${item.qty}</td>
       </tr>
@@ -945,7 +947,7 @@ const generateHTMLSuratPengantar = (sp) => {
     try {
       const parsed = typeof deskripsi === 'string' ? JSON.parse(deskripsi) : deskripsi;
       const d = parsed?.dimensi?.asli;
-      if (d && d.panjang && d.lebar && d.tinggi) return `${d.panjang} x ${d.lebar} x ${d.tinggi} mm`;
+      if (d && d.panjang && d.lebar && d.tinggi) return `${d.panjang} x ${d.lebar} x ${d.tinggi} ${d.satuan || 'mm'}`;
     } catch { /* ignored */ }
     return null;
   };
@@ -1322,7 +1324,7 @@ const generateHTMLInvoice = (inv) => {
     try {
       const parsed = typeof deskripsi === 'string' ? JSON.parse(deskripsi) : deskripsi;
       const d = parsed?.dimensi?.asli;
-      if (d && d.panjang && d.lebar && d.tinggi) return `${d.panjang} x ${d.lebar} x ${d.tinggi} mm`;
+      if (d && d.panjang && d.lebar && d.tinggi) return `${d.panjang} x ${d.lebar} x ${d.tinggi} ${d.satuan || 'mm'}`;
     } catch { /* ignored */ }
     return null;
   };
@@ -1339,10 +1341,11 @@ const generateHTMLInvoice = (inv) => {
     const spesialHtml = isSpesial
       ? `<br><span style="font-size:9px; color:#b45309; font-weight:700; background:#fef3c7; border-radius:3px; padding:1px 5px; white-space:nowrap;">[SPESIAL PRICE]</span>`
       : '';
-    const dimensiStr = parseDimensiInv(item.barang?.deskripsi);
+    const dimensiStr = parseDimensiInv(item.deskripsi || item.barang?.deskripsi);
     const dimensiHtml = dimensiStr
-      ? `<p class="m-0" style="font-size:10.5px; color:#6b7280;">${dimensiStr}</p>`
+      ? `<p class="m-0" style="font-size:10.5px; color:#6b7280;">Ukuran: ${dimensiStr}</p>`
       : '';
+    const beratHtml = Number(item.berat_kg) > 0 ? `<p class="m-0" style="font-size:10.5px; color:#6b7280;">Berat: ${item.berat_kg} kg</p>` : '';
 
     const subtotal = item.subtotal ? Number(item.subtotal) : (item.qty * (item.harga_satuan || 0) * (1 - Math.max(0, diskon) / 100));
     const hargaEfektif = diskon > 0
@@ -1357,6 +1360,7 @@ const generateHTMLInvoice = (inv) => {
           <td>
               <p class="m-0" style="font-size:11px;">${namaDasar} ${warnaHtml}${spesialHtml}</p>
               ${dimensiHtml}
+              ${beratHtml}
           </td>
           <td class="text-center nowrap">${item.qty}</td>
           <td class="num nowrap">${formatRupiah(hargaEfektif)}</td>
