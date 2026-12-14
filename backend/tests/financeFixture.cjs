@@ -13,7 +13,8 @@ function models() {
   }]));
   let tail = Promise.resolve();
   result.sequelize = { fn: (...args) => args, col: value => value,
-    transaction: async (_options, work) => {
+    transaction: async (options, callback) => {
+      const work = typeof options === 'function' ? options : callback;
       const previous = tail; let unlock; tail = new Promise(resolve => { unlock = resolve; });
       await previous;
       try { return await work({ LOCK: { UPDATE: 'UPDATE' } }); } finally { unlock(); }
@@ -42,6 +43,7 @@ function route(name, m, sourceRoot = root) {
   }
   const requireMock = id => {
     if (id === '../models') return m;
+    if (id === '../config/database') return m.sequelize;
     if (id === '../models/BarangTest') return {};
     if (id === '../middleware/auth') return { authenticate(_req, _res, next) { next(); }, requireAdminOrAbove() {} };
     if (id === '../middleware/logger') return { logAction: async () => {} };

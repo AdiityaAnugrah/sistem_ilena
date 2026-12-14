@@ -253,38 +253,42 @@ router.post('/', authenticateScoped, async (req, res) => {
       return res.status(400).json({ message: 'Nama, kuantitas, harga, diskon, atau berat barang Lunarea tidak valid' });
     }
 
-    const penjualan = await PenjualanOffline.create({
-      tipe, sumber: requestSource(req), ppn_persen_default: requestSource(req) === 'LUNAREA' && faktur === 'FAKTUR' ? Number(ppn_persen) : 0, faktur, nama_penerima, no_hp_penerima, no_po, tanggal,
-      nama_npwp, no_npwp,
-      pengirim_provinsi_id, pengirim_kabupaten_id, pengirim_kecamatan_id, pengirim_kelurahan_id, pengirim_detail,
-      pengirim_kode_pos: pengirim_kode_pos || null,
-      tagihan_sama_pengirim: tagihan_sama_pengirim ? 1 : 0,
-      tagihan_provinsi_id: tagihan_sama_pengirim ? pengirim_provinsi_id : tagihan_provinsi_id,
-      tagihan_kabupaten_id: tagihan_sama_pengirim ? pengirim_kabupaten_id : tagihan_kabupaten_id,
-      tagihan_kecamatan_id: tagihan_sama_pengirim ? pengirim_kecamatan_id : tagihan_kecamatan_id,
-      tagihan_kelurahan_id: tagihan_sama_pengirim ? pengirim_kelurahan_id : tagihan_kelurahan_id,
-      tagihan_detail: tagihan_sama_pengirim ? pengirim_detail : tagihan_detail,
-      tagihan_kode_pos: tagihan_sama_pengirim ? (pengirim_kode_pos || null) : (tagihan_kode_pos || null),
-      status: 'ACTIVE',
-      is_test: req.user.role === 'TEST' ? 1 : 0,
-      created_by: req.user.id,
-    });
+    const { penjualan, itemsData } = await sequelize.transaction(async transaction => {
+      const sale = await PenjualanOffline.create({
+        tipe, sumber: requestSource(req), ppn_persen_default: requestSource(req) === 'LUNAREA' && faktur === 'FAKTUR' ? Number(ppn_persen) : 0, faktur, nama_penerima, no_hp_penerima, no_po, tanggal,
+        nama_npwp, no_npwp,
+        pengirim_provinsi_id, pengirim_kabupaten_id, pengirim_kecamatan_id, pengirim_kelurahan_id, pengirim_detail,
+        pengirim_kode_pos: pengirim_kode_pos || null,
+        tagihan_sama_pengirim: tagihan_sama_pengirim ? 1 : 0,
+        tagihan_provinsi_id: tagihan_sama_pengirim ? pengirim_provinsi_id : tagihan_provinsi_id,
+        tagihan_kabupaten_id: tagihan_sama_pengirim ? pengirim_kabupaten_id : tagihan_kabupaten_id,
+        tagihan_kecamatan_id: tagihan_sama_pengirim ? pengirim_kecamatan_id : tagihan_kecamatan_id,
+        tagihan_kelurahan_id: tagihan_sama_pengirim ? pengirim_kelurahan_id : tagihan_kelurahan_id,
+        tagihan_detail: tagihan_sama_pengirim ? pengirim_detail : tagihan_detail,
+        tagihan_kode_pos: tagihan_sama_pengirim ? (pengirim_kode_pos || null) : (tagihan_kode_pos || null),
+        status: 'ACTIVE',
+        is_test: req.user.role === 'TEST' ? 1 : 0,
+        created_by: req.user.id,
+      }, { transaction });
 
-    const itemsData = items.map(item => ({
-      penjualan_offline_id: penjualan.id,
-      barang_id: requestSource(req) === 'LUNAREA' ? `LUNAREA-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` : item.barang_id,
-      nama_barang: requestSource(req) === 'LUNAREA' ? String(item.nama_barang || '').trim() : null,
-      kode_barang: requestSource(req) === 'LUNAREA' ? String(item.kode_barang || '').trim() : null,
-      deskripsi: requestSource(req) === 'LUNAREA' ? (item.deskripsi || null) : null,
-      berat_kg: requestSource(req) === 'LUNAREA' && item.berat_kg !== '' && item.berat_kg != null ? Number(item.berat_kg) : null,
-      varian_nama: item.varian_nama || null,
-      varian_id: item.varian_id || null,
-      qty: item.qty,
-      harga_satuan: item.harga_satuan,
-      diskon: item.diskon || 0,
-      subtotal: money(item.qty * item.harga_satuan * (1 - Math.max(0, item.diskon || 0) / 100)),
-    }));
-    await PenjualanOfflineItem.bulkCreate(itemsData);
+      const saleItems = items.map(item => ({
+        penjualan_offline_id: sale.id,
+        // Lunarea products are free-form entries, not inventory records; keep the FK null.
+        barang_id: requestSource(req) === 'LUNAREA' ? null : item.barang_id,
+        nama_barang: requestSource(req) === 'LUNAREA' ? String(item.nama_barang || '').trim() : null,
+        kode_barang: requestSource(req) === 'LUNAREA' ? String(item.kode_barang || '').trim() : null,
+        deskripsi: requestSource(req) === 'LUNAREA' ? (item.deskripsi || null) : null,
+        berat_kg: requestSource(req) === 'LUNAREA' && item.berat_kg !== '' && item.berat_kg != null ? Number(item.berat_kg) : null,
+        varian_nama: item.varian_nama || null,
+        varian_id: item.varian_id || null,
+        qty: item.qty,
+        harga_satuan: item.harga_satuan,
+        diskon: item.diskon || 0,
+        subtotal: money(item.qty * item.harga_satuan * (1 - Math.max(0, item.diskon || 0) / 100)),
+      }));
+      await PenjualanOfflineItem.bulkCreate(saleItems, { transaction });
+      return { penjualan: sale, itemsData: saleItems };
+    });
 
     if (requestSource(req) !== 'LUNAREA') await deductStok(itemsData, req.user.role === 'TEST');
 

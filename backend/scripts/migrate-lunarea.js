@@ -2,6 +2,11 @@ async function migrateLunarea(db, apply = false) {
   const [saleColumns] = await db.query('SHOW COLUMNS FROM penjualan_offline');
   const [itemColumns] = await db.query('SHOW COLUMNS FROM penjualan_offline_items');
   const pending = [];
+  const barangIdColumn = itemColumns.find(row => row.Field === 'barang_id');
+  if (barangIdColumn && String(barangIdColumn.Null || '').toUpperCase() !== 'YES') {
+    pending.push('penjualan_offline_items.barang_id:NULLABLE');
+    if (apply) await db.query('ALTER TABLE penjualan_offline_items MODIFY COLUMN barang_id VARCHAR(50) NULL');
+  }
   if (!saleColumns.some(row => row.Field === 'sumber')) {
     pending.push('penjualan_offline.sumber');
     if (apply) await db.query("ALTER TABLE penjualan_offline ADD COLUMN sumber ENUM('OFFLINE','LUNAREA') NOT NULL DEFAULT 'OFFLINE'");

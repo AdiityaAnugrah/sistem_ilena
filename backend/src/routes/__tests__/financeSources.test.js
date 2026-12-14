@@ -51,7 +51,7 @@ test('Lunarea sale stores selected Faktur VAT and manual product specifications'
   await layer.route.stack.at(-1).handle(req, res);
   expect(res.code).toBe(201);
   expect(saved.parent).toMatchObject({ sumber: 'LUNAREA', ppn_persen_default: 10, is_test: 1, pengirim_detail: 'Alamat kirim', tagihan_detail: 'Alamat tagih' });
-  expect(saved.items[0]).toMatchObject({ nama_barang: 'Meja', kode_barang: 'M-1', varian_nama: 'Walnut', berat_kg: 24 });
+  expect(saved.items[0]).toMatchObject({ barang_id: null, nama_barang: 'Meja', kode_barang: 'M-1', varian_nama: 'Walnut', berat_kg: 24 });
   expect(saved.items[0].deskripsi).toContain('satuan');
 });
 
