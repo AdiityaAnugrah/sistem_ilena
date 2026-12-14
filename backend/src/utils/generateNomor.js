@@ -1,6 +1,8 @@
 const dayjs = require('dayjs');
-const { DocumentCounter } = require('../models');
+const { Op } = require('sequelize');
+const { DocumentCounter, SuratJalan, SuratJalanInterior } = require('../models');
 const sequelize = require('../config/database');
+const { collectSJSequences, lowestUnusedSequence } = require('./numberAllocation');
 
 /**
  * Get and increment document counter for a given type and year.
@@ -23,6 +25,26 @@ const getNextNumber = async (tipe, tahun, transaction) => {
   return transaction ? increment(transaction) : sequelize.transaction(increment);
 };
 
+const getNextAvailableSJNumber = async (tipe, tahun, prefix, transaction) => {
+  const allocate = async t => {
+    const [counter] = await DocumentCounter.findOrCreate({
+      where: { tipe, bulan: 0, tahun }, defaults: { last_number: 0 }, transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+    const pattern = `%/SJ/%/${tahun}`;
+    const [offlineDocs, interiorDocs] = await Promise.all([
+      SuratJalan.findAll({ where: { nomor_surat: { [Op.like]: pattern } }, attributes: ['nomor_surat'], transaction: t }),
+      SuratJalanInterior.findAll({ where: { nomor_surat: { [Op.like]: pattern } }, attributes: ['nomor_surat'], transaction: t }),
+    ]);
+    const used = collectSJSequences([...offlineDocs, ...interiorDocs].map(document => document.nomor_surat), prefix, tahun);
+    const number = lowestUnusedSequence(used);
+    if (number > Number(counter.last_number || 0)) counter.last_number = number;
+    await counter.save({ transaction: t });
+    return number;
+  };
+  return transaction ? allocate(transaction) : sequelize.transaction(allocate);
+};
+
 /**
  * Generate Surat Jalan number
  * FAKTUR:     0001/SJ/04/2026        | TEST: TEST-0001/SJ/04/2026
@@ -34,13 +56,11 @@ const generateNomorSJ = async (faktur, tanggal, isTest = false) => {
   const tahun = d.year();
   const base = faktur === 'FAKTUR' ? 'SJ_FAKTUR' : 'SJ_NON_FAKTUR';
   const tipe = isTest ? `TEST_${base}` : base;
-  const num = await getNextNumber(tipe, tahun);
+  const prefix = `${isTest ? 'TEST-' : ''}${faktur === 'FAKTUR' ? '' : 'NF'}`;
+  const num = await getNextAvailableSJNumber(tipe, tahun, prefix);
   const padded = String(num).padStart(4, '0');
   const mm = String(bulan).padStart(2, '0');
-  const prefix = faktur === 'FAKTUR' ? '' : 'NF';
-  return isTest
-    ? `TEST-${prefix}${padded}/SJ/${mm}/${tahun}`
-    : `${prefix}${padded}/SJ/${mm}/${tahun}`;
+  return `${prefix}${padded}/SJ/${mm}/${tahun}`;
 };
 
 /**

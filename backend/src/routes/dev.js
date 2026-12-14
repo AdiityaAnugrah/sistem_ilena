@@ -37,30 +37,28 @@ function counterByPrefix(prefix, fakturTipe, nonFakturTipe) {
 }
 
 // Renumber documents across multiple tables after nomors have been deleted.
-// Groups deleted nomors by prefix+suffix so multi-month penjualan are handled correctly.
+// Counters are annual: close gaps across every document month while retaining each document's month suffix.
 // counterTipeFn: (prefix) => DocumentCounter.tipe string
 async function renumberType({ tables, deletedNomors, counterTipeFn, t }) {
-  deletedNomors = deletedNomors.filter(n => String(n).startsWith('TEST-'));
-  if (!deletedNomors.length) return;
-
   const groups = {};
-  for (const n of deletedNomors) {
+  for (const n of (deletedNomors || [])) {
     const p = parseNomor(n);
     if (!p) continue;
-    const key = `${p.prefix}||${p.suffix}`;
-    if (!groups[key]) groups[key] = { prefix: p.prefix, padLen: p.padLen, suffix: p.suffix, nums: [] };
+    const year = parseInt(p.suffix.split('/').pop(), 10);
+    if (!Number.isInteger(year)) continue;
+    const key = `${p.prefix}||${year}`;
+    if (!groups[key]) groups[key] = { prefix: p.prefix, padLen: p.padLen, year, nums: [] };
     groups[key].nums.push(p.num);
   }
 
   for (const g of Object.values(groups)) {
-    const { prefix, padLen, suffix, nums } = g;
+    const { prefix, padLen, year, nums } = g;
     const deletedNums = [...nums].sort((a, b) => a - b);
-    const tahun = parseInt(suffix.split('/').pop(), 10);
     const counterTipe = counterTipeFn(prefix);
 
     for (const { model, field } of tables) {
       const docs = await model.findAll({
-        where: { [field]: { [Op.like]: `%${suffix}` } },
+        where: { [field]: { [Op.like]: `%/${year}` } },
         attributes: ['id', field],
         order: [[field, 'ASC']],
         transaction: t,
@@ -68,14 +66,14 @@ async function renumberType({ tables, deletedNomors, counterTipeFn, t }) {
       });
       for (const doc of docs) {
         const p = parseNomor(doc[field]);
-        if (!p || p.prefix !== prefix || p.suffix !== suffix) continue;
+        if (!p || p.prefix !== prefix || parseInt(p.suffix.split('/').pop(), 10) !== year) continue;
         const decrement = deletedNums.filter(n => n <= p.num).length;
         if (!decrement) continue;
-        await doc.update({ [field]: formatNomor(prefix, p.num - decrement, padLen, suffix) }, { transaction: t });
+        await doc.update({ [field]: formatNomor(prefix, p.num - decrement, padLen, p.suffix) }, { transaction: t });
       }
     }
 
-    const counter = await DocumentCounter.findOne({ where: { tipe: counterTipe, bulan: 0, tahun }, transaction: t });
+    const counter = await DocumentCounter.findOne({ where: { tipe: counterTipe, bulan: 0, tahun: year }, transaction: t, lock: t.LOCK.UPDATE });
     if (counter) {
       counter.last_number = Math.max(0, counter.last_number - nums.length);
       await counter.save({ transaction: t });
@@ -86,26 +84,24 @@ async function renumberType({ tables, deletedNomors, counterTipeFn, t }) {
 // Renumber SuratPengantar + cascade-update SuratPengantarSub nomors.
 // SP sub format: {seq}/B{nn}/{rest} — when seq changes, subs must change too.
 async function renumberSP({ deletedNomors, t }) {
-  deletedNomors = deletedNomors.filter(n => String(n).startsWith('TEST-'));
-  if (!deletedNomors.length) return;
-
   const groups = {};
-  for (const n of deletedNomors) {
+  for (const n of (deletedNomors || [])) {
     const p = parseNomor(n);
     if (!p) continue;
-    const key = `${p.prefix}||${p.suffix}`;
-    if (!groups[key]) groups[key] = { prefix: p.prefix, padLen: p.padLen, suffix: p.suffix, nums: [] };
+    const year = parseInt(p.suffix.split('/').pop(), 10);
+    if (!Number.isInteger(year)) continue;
+    const key = `${p.prefix}||${year}`;
+    if (!groups[key]) groups[key] = { prefix: p.prefix, padLen: p.padLen, year, nums: [] };
     groups[key].nums.push(p.num);
   }
 
   for (const g of Object.values(groups)) {
-    const { prefix, padLen, suffix, nums } = g;
+    const { prefix, padLen, year, nums } = g;
     const deletedNums = [...nums].sort((a, b) => a - b);
-    const tahun = parseInt(suffix.split('/').pop(), 10);
     const counterTipe = prefix.startsWith('NF') ? 'SP_NON_FAKTUR' : 'SP_FAKTUR';
 
     const spDocs = await SuratPengantar.findAll({
-      where: { nomor_sp: { [Op.like]: `%${suffix}` } },
+      where: { nomor_sp: { [Op.like]: `%/${year}` } },
       attributes: ['id', 'nomor_sp'],
       order: [['nomor_sp', 'ASC']],
       transaction: t,
@@ -114,12 +110,12 @@ async function renumberSP({ deletedNomors, t }) {
 
     for (const sp of spDocs) {
       const p = parseNomor(sp.nomor_sp);
-      if (!p || p.prefix !== prefix || p.suffix !== suffix) continue;
+      if (!p || p.prefix !== prefix || parseInt(p.suffix.split('/').pop(), 10) !== year) continue;
       const decrement = deletedNums.filter(n => n <= p.num).length;
       if (!decrement) continue;
       const oldSeq = String(p.num).padStart(p.padLen, '0');
       const newSeq = String(p.num - decrement).padStart(p.padLen, '0');
-      await sp.update({ nomor_sp: formatNomor(prefix, p.num - decrement, padLen, suffix) }, { transaction: t });
+      await sp.update({ nomor_sp: formatNomor(prefix, p.num - decrement, padLen, p.suffix) }, { transaction: t });
       // SP subs format: {seq}/B{nn}/{rest} — replace leading seq
       await SuratPengantarSub.update(
         { nomor_sp_sub: sequelize.literal(`REPLACE(\`nomor_sp_sub\`, '${oldSeq}/', '${newSeq}/')`) },
@@ -127,7 +123,7 @@ async function renumberSP({ deletedNomors, t }) {
       );
     }
 
-    const counter = await DocumentCounter.findOne({ where: { tipe: counterTipe, bulan: 0, tahun }, transaction: t });
+    const counter = await DocumentCounter.findOne({ where: { tipe: counterTipe, bulan: 0, tahun: year }, transaction: t, lock: t.LOCK.UPDATE });
     if (counter) {
       counter.last_number = Math.max(0, counter.last_number - nums.length);
       await counter.save({ transaction: t });
