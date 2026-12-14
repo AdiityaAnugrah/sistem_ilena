@@ -261,7 +261,7 @@ export default function PengaturanPage() {
   const [deleteAllLoading, setDeleteAllLoading] = useState(false);
 
   // Hapus per penjualan
-  const [deleteSingle, setDeleteSingle] = useState<{ open: boolean; sumber: 'offline'|'interior'|'online'; idStr: string; preview: any|null; step: 1|2 }>({ open: false, sumber: 'offline', idStr: '', preview: null, step: 1 });
+  const [deleteSingle, setDeleteSingle] = useState<{ open: boolean; sumber: 'offline'|'lunarea'|'interior'|'online'; idStr: string; preview: any|null; step: 1|2 }>({ open: false, sumber: 'offline', idStr: '', preview: null, step: 1 });
   const [deleteSinglePass, setDeleteSinglePass] = useState('');
   const [deleteSingleLoading, setDeleteSingleLoading] = useState(false);
 
@@ -692,9 +692,10 @@ export default function PengaturanPage() {
               </Box>
               <Box sx={{ display: 'flex', gap: 1.5 }}>
                 <TextField select size="small" label="Tipe" value={deleteSingle.sumber}
-                  onChange={e => setDeleteSingle(p => ({ ...p, sumber: e.target.value as 'offline'|'interior'|'online' }))}
+                  onChange={e => setDeleteSingle(p => ({ ...p, sumber: e.target.value as 'offline'|'lunarea'|'interior'|'online' }))}
                   sx={{ minWidth: 130 }} slotProps={{ select: { native: true } }}>
                   <option value="offline">Offline / Display</option>
+                  <option value="lunarea">Lunarea</option>
                   <option value="interior">Interior</option>
                   <option value="online">Online</option>
                 </TextField>

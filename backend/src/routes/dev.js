@@ -138,13 +138,13 @@ async function renumberSP({ deletedNomors, t }) {
 // GET /api/dev/penjualan-by-doc — cari penjualan by nomor dokumen (SJ/Invoice/SP/Proforma)
 router.get('/penjualan-by-doc', authenticate, requireDev, async (req, res) => {
   const { sumber, nomor } = req.query;
-  if (!nomor?.trim() || !['offline', 'interior', 'online'].includes(sumber)) {
+  if (!nomor?.trim() || !['offline', 'lunarea', 'interior', 'online'].includes(sumber)) {
     return res.status(400).json({ message: 'Parameter tidak valid' });
   }
   const q = nomor.trim();
   let penjualanId = null;
 
-  if (sumber === 'offline') {
+  if (sumber === 'offline' || sumber === 'lunarea') {
     const sj = await SuratJalan.findOne({ where: { nomor_surat: q } });
     if (sj) penjualanId = sj.penjualan_offline_id;
 
@@ -161,6 +161,10 @@ router.get('/penjualan-by-doc', authenticate, requireDev, async (req, res) => {
     if (!penjualanId) {
       const spSub = await SuratPengantarSub.findOne({ where: { nomor_sp_sub: q }, include: [{ model: SuratPengantar, as: 'suratPengantar', attributes: ['penjualan_offline_id'] }] });
       if (spSub) penjualanId = spSub.suratPengantar?.penjualan_offline_id;
+    }
+    if (sumber === 'lunarea' && penjualanId) {
+      const lunarea = await PenjualanOffline.findOne({ where: { id: penjualanId, sumber: 'LUNAREA' }, attributes: ['id'] });
+      penjualanId = lunarea?.id || null;
     }
   } else if (sumber === 'interior') {
     const sj = await SuratJalanInterior.findOne({ where: { nomor_surat: q } });
@@ -440,7 +444,7 @@ router.delete('/penjualan/:sumber/:id', authenticate, requireDev, async (req, re
   const { sumber, id } = req.params;
   const { password } = req.body;
   if (!password) return res.status(400).json({ message: 'Password wajib diisi' });
-  if (!['offline', 'interior', 'online'].includes(sumber)) return res.status(400).json({ message: 'Sumber tidak valid' });
+  if (!['offline', 'lunarea', 'interior', 'online'].includes(sumber)) return res.status(400).json({ message: 'Sumber tidak valid' });
 
   const user = await User.findByPk(req.user.id);
   const valid = await bcrypt.compare(password, user.password);
@@ -448,9 +452,10 @@ router.delete('/penjualan/:sumber/:id', authenticate, requireDev, async (req, re
 
   const t = await sequelize.transaction();
   try {
-    await assertUnposted(financeModels, sumber, id, t);
-    if (sumber === 'offline') {
-      const penjualan = await PenjualanOffline.findByPk(id, { transaction: t });
+    const financeSource = sumber === 'lunarea' ? 'offline' : sumber;
+    await assertUnposted(financeModels, financeSource, id, t);
+    if (sumber === 'offline' || sumber === 'lunarea') {
+      const penjualan = await PenjualanOffline.findOne({ where: { id, ...(sumber === 'lunarea' ? { sumber: 'LUNAREA' } : { sumber: 'OFFLINE' }) }, transaction: t });
       if (!penjualan) { await t.rollback(); return res.status(404).json({ message: 'Penjualan tidak ditemukan' }); }
 
       // Collect nomors before deletion
@@ -551,8 +556,8 @@ router.delete('/penjualan/:sumber/:id', authenticate, requireDev, async (req, re
     await t.commit();
     await logAction(req.user.id, 'DEV_HAPUS_SATU_PENJUALAN',
       `Hapus penjualan ${sumber} #${id}, nomor dokumen disesuaikan`, req.ip);
-    emitDataUpdated(`penjualan-${sumber}-list`, { updatedBy: req.user.id });
-    emitDataUpdated(`penjualan-${sumber}:${id}`, { updatedBy: req.user.id });
+    emitDataUpdated(sumber === 'lunarea' ? 'penjualan-lunarea-list' : `penjualan-${sumber}-list`, { updatedBy: req.user.id });
+    emitDataUpdated(sumber === 'lunarea' ? `penjualan-lunarea:${id}` : `penjualan-${sumber}:${id}`, { updatedBy: req.user.id });
 
     return res.json({ message: `Penjualan ${sumber} #${id} berhasil dihapus, nomor dokumen disesuaikan` });
   } catch (err) {
