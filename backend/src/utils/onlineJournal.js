@@ -56,7 +56,8 @@ function buildOnlineJournal(invoices = [], payments = [], returs = [], line, set
         const reversedAdvance = billed ? 0 : Math.min(advance, amount);
         advance -= reversedAdvance;
         deferredReturn += reversedAdvance;
-        entry(row, 'RETUR', amount, [...(reversedAdvance > 0 ? [line('2102', reversedAdvance)] : []), ...(amount > reversedAdvance ? [line('4203', amount - reversedAdvance)] : []), line('1106', 0, amount)], 'Pengembalian dana customer melalui marketplace/gateway');
+        const refundAccount = { BANK: '1102', TUNAI: '1101', GATEWAY: '1106' }[row.sumber_refund] || '1106';
+        entry(row, 'RETUR', amount, [...(reversedAdvance > 0 ? [line('2102', reversedAdvance)] : []), ...(amount > reversedAdvance ? [line('4203', amount - reversedAdvance)] : []), line(refundAccount, 0, amount)], `Pengembalian dana customer melalui ${row.sumber_refund || 'GATEWAY'}`);
       }
     }
   }

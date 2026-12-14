@@ -13,10 +13,14 @@ const PembayaranInterior = sequelize.define('pembayaran_interior', {
   bukti_bayar: { type: DataTypes.STRING(255) },
   catatan: { type: DataTypes.TEXT },
   created_by: { type: DataTypes.INTEGER },
+  metode: { type: DataTypes.STRING(30), allowNull: true },
+  rekening: { type: DataTypes.STRING(120), allowNull: true },
+  request_key: { type: DataTypes.STRING(100), allowNull: true },
 }, {
   timestamps: true,
   createdAt: 'created_at',
   updatedAt: false,
+  indexes: [{ unique: true, name: 'payment_interior_request', fields: ['penjualan_interior_id', 'request_key'] }],
 });
 
 module.exports = PembayaranInterior;

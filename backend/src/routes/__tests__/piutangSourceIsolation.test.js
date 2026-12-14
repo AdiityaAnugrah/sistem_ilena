@@ -41,7 +41,8 @@ describe('isolasi sumber laporan piutang', () => {
   test('tanpa filter sumber tetap membaca kedua sumber', async () => {
     const res = await request(app).get('/piutang-usaha/rekap');
     expect(res.status).toBe(200);
-    ['Invoice', 'PembayaranOffline', 'ReturOffline', ...interior, 'InvoiceOnline', 'PembayaranOnline', 'ReturOnline'].forEach(name => expect(models[name].findAll).toHaveBeenCalledTimes(1));
+    ['Invoice', 'PembayaranOffline', 'ReturOffline'].forEach(name => expect(models[name].findAll).toHaveBeenCalledTimes(2));
+    [...interior, 'InvoiceOnline', 'PembayaranOnline', 'ReturOnline'].forEach(name => expect(models[name].findAll).toHaveBeenCalledTimes(1));
     ['SuratPengantar', 'PenjualanOffline', 'MutasiDisplay'].forEach(name => expect(models[name].findAll).not.toHaveBeenCalled());
     expect(models.ReturSJInterior.findAll).not.toHaveBeenCalled();
   });

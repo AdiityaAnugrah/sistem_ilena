@@ -49,7 +49,7 @@ describe('Interior payment and reports stay consistent', () => {
   test('full payment accepts the goods plus both costs', async () => {
     const fixture = invoiceFixture(root, 'penjualanInterior');
     fixture.models.PenjualanInterior.findByPk = async () => sale;
-    fixture.models.sequelize.transaction = async () => ({ commit: async () => {}, rollback: async () => {} });
+    fixture.models.sequelize.transaction = async () => ({ LOCK: { UPDATE: 'UPDATE' }, commit: async () => {}, rollback: async () => {} });
     const result = await fixture.call('post', '/:id/pembayaran', { tipe: 'PELUNASAN_PENUH', jumlah: 1300000 });
     expect(result.status).toBe(201);
     expect(result.writes[0].jumlah).toBe(1300000);

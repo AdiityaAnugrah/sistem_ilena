@@ -13,10 +13,12 @@ const PembayaranOffline = sequelize.define('pembayaran_offline', {
   bukti_bayar: { type: DataTypes.STRING(255), allowNull: true },
   catatan: { type: DataTypes.TEXT, allowNull: true },
   created_by: { type: DataTypes.INTEGER },
+  request_key: { type: DataTypes.STRING(100), allowNull: true },
 }, {
   timestamps: true,
   createdAt: 'created_at',
   updatedAt: false,
+  indexes: [{ unique: true, name: 'payment_offline_request', fields: ['penjualan_offline_id', 'request_key'] }],
 });
 
 module.exports = PembayaranOffline;

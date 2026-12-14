@@ -1,4 +1,5 @@
 const express = require('express');
+const { paymentKey, replayPayment } = require('../utils/paymentRequest');
 const { lockedSale, sameFinancialItems, fail } = require('../utils/documentGuards');
 const multer = require('multer');
 const path = require('path');
@@ -85,7 +86,7 @@ const includeAlamat = [
   { model: Kecamatan, as: 'tagihanKecamatan' },
   { model: Kelurahan, as: 'tagihanKelurahan' },
 ];
-const { authenticate, requireAdminOrAbove } = require('../middleware/auth');
+const { authenticate: authenticateRequest, requireAdminOrAbove } = require('../middleware/auth');
 const { logAction } = require('../middleware/logger');
 const { generateNomorSJ, generateNomorInvoice, generateNomorSP, generateNomorMutasiDisplay } = require('../utils/generateNomor');
 const { emitDataUpdated } = require('../socket');
@@ -93,6 +94,25 @@ const { emitDataUpdated } = require('../socket');
 const { resolveInvoiceDates } = require('../utils/invoiceDueDate');
 
 const router = express.Router();
+const requestSource = req => String(req.baseUrl || '').includes('penjualan-lunarea') ? 'LUNAREA' : 'OFFLINE';
+const authenticateScoped = (req, res, next) => authenticateRequest(req, res, () => {
+  const where = { sumber: requestSource(req), is_test: req.user?.role === 'TEST' ? 1 : 0 };
+  const { id, item_id, sp_id, display_id } = req.params;
+  const check = async () => {
+    if (id) return PenjualanOffline.findOne({ where: { ...where, id } });
+    if (item_id) {
+      const item = await PenjualanOfflineItem.findByPk(item_id);
+      return item ? PenjualanOffline.findOne({ where: { ...where, id: item.penjualan_offline_id } }) : null;
+    }
+    if (sp_id) {
+      const sp = await SuratPengantar.findByPk(sp_id);
+      return sp ? PenjualanOffline.findOne({ where: { ...where, id: sp.penjualan_offline_id } }) : null;
+    }
+    if (display_id) return PenjualanOffline.findOne({ where: { ...where, id: display_id } });
+    return true;
+  };
+  check().then(sale => sale ? next() : res.status(404).json({ message: 'Data tidak ditemukan pada sumber atau mode ini' })).catch(next);
+});
 
 const money = (value) => Math.round(Number(value || 0));
 
@@ -186,8 +206,8 @@ function applyOfflineReturSummary(penjualan) {
 
 function applyOfflinePaymentSummary(penjualan) {
   const data = applyOfflineReturSummary(penjualan);
-  const latestInvoice = [...(data.invoices || [])].sort((a, b) => String(a.tanggal).localeCompare(String(b.tanggal)) || Number(a.id) - Number(b.id)).at(-1);
-  const ppnPersen = Number(latestInvoice?.ppn_persen || 0);
+  const firstInvoice = [...(data.invoices || [])].sort((a, b) => String(a.tanggal).localeCompare(String(b.tanggal)) || Number(a.id) - Number(b.id))[0];
+  const ppnPersen = Number(firstInvoice?.ppn_persen || 0);
   const ppn = money(Number(data.total_net || 0) * ppnPersen / 100);
   const totalTagihan = money(Number(data.total_net || 0) + ppn);
   const totalBayar = money((data.pembayarans || []).reduce((s, p) => s + Number(p.jumlah || 0), 0));
@@ -212,7 +232,7 @@ const fullInclude = [
 ];
 
 // POST /api/penjualan-offline
-router.post('/', authenticate, async (req, res) => {
+router.post('/', authenticateScoped, async (req, res) => {
   try {
     const {
       tipe, faktur, nama_penerima, no_hp_penerima, no_po, tanggal,
@@ -222,12 +242,16 @@ router.post('/', authenticate, async (req, res) => {
       items,
     } = req.body;
 
+    if (requestSource(req) === 'LUNAREA' && tipe !== 'PENJUALAN') return res.status(400).json({ message: 'Lunarea hanya menerima transaksi PENJUALAN' });
     if (!items || items.length === 0) {
       return res.status(400).json({ message: 'Minimal 1 item produk wajib diisi' });
     }
+    if (requestSource(req) === 'LUNAREA' && items.some(item => !String(item.nama_barang || '').trim() || !Number.isInteger(Number(item.qty)) || Number(item.qty) <= 0 || !Number.isFinite(Number(item.harga_satuan)) || Number(item.harga_satuan) < 0 || Number(item.diskon || 0) < 0 || Number(item.diskon || 0) > 100)) {
+      return res.status(400).json({ message: 'Nama, kuantitas, harga, atau diskon barang Lunarea tidak valid' });
+    }
 
     const penjualan = await PenjualanOffline.create({
-      tipe, faktur, nama_penerima, no_hp_penerima, no_po, tanggal,
+      tipe, sumber: requestSource(req), faktur, nama_penerima, no_hp_penerima, no_po, tanggal,
       nama_npwp, no_npwp,
       pengirim_provinsi_id, pengirim_kabupaten_id, pengirim_kecamatan_id, pengirim_kelurahan_id, pengirim_detail,
       pengirim_kode_pos: pengirim_kode_pos || null,
@@ -245,7 +269,9 @@ router.post('/', authenticate, async (req, res) => {
 
     const itemsData = items.map(item => ({
       penjualan_offline_id: penjualan.id,
-      barang_id: item.barang_id,
+      barang_id: requestSource(req) === 'LUNAREA' ? `LUNAREA-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` : item.barang_id,
+      nama_barang: requestSource(req) === 'LUNAREA' ? String(item.nama_barang || '').trim() : null,
+      kode_barang: requestSource(req) === 'LUNAREA' ? String(item.kode_barang || '').trim() : null,
       varian_nama: item.varian_nama || null,
       varian_id: item.varian_id || null,
       qty: item.qty,
@@ -255,10 +281,10 @@ router.post('/', authenticate, async (req, res) => {
     }));
     await PenjualanOfflineItem.bulkCreate(itemsData);
 
-    await deductStok(itemsData, req.user.role === 'TEST');
+    if (requestSource(req) !== 'LUNAREA') await deductStok(itemsData, req.user.role === 'TEST');
 
     await logAction(req.user.id, 'BUAT_PENJUALAN_OFFLINE', `ID: ${penjualan.id}, Tipe: ${tipe}`, req.ip);
-    emitDataUpdated('penjualan-offline-list', { updatedBy: req.user.id });
+    emitDataUpdated(requestSource(req) === 'LUNAREA' ? 'penjualan-lunarea-list' : 'penjualan-offline-list', { updatedBy: req.user.id });
 
     return res.status(201).json({ id: penjualan.id, message: 'Penjualan berhasil dibuat' });
   } catch (err) {
@@ -267,14 +293,14 @@ router.post('/', authenticate, async (req, res) => {
 });
 
 // GET /api/penjualan-offline
-router.get('/', authenticate, async (req, res) => {
+router.get('/', authenticateScoped, async (req, res) => {
   try {
     const {
       tipe, faktur, status, search, from_display,
       tanggal_dari, tanggal_sampai,
       page = 1, limit = 20,
     } = req.query;
-    const where = { is_test: req.user.role === 'TEST' ? 1 : 0 };
+    const where = { is_test: req.user.role === 'TEST' ? 1 : 0, sumber: requestSource(req) };
     if (tipe) where.tipe = tipe;
     if (faktur) where.faktur = faktur;
     if (status) where.status = status;
@@ -331,7 +357,7 @@ router.get('/', authenticate, async (req, res) => {
       ],
       limit: parseInt(limit),
       offset,
-      order: [['created_at', 'DESC']],
+      order: [['created_at', 'DESC'], ['id', 'DESC']],
       distinct: true,
     });
 
@@ -357,9 +383,9 @@ router.get('/', authenticate, async (req, res) => {
 });
 
 // GET /api/penjualan-offline/:id
-router.get('/:id', authenticate, async (req, res) => {
+router.get('/:id', authenticateScoped, async (req, res) => {
   try {
-    const penjualan = await PenjualanOffline.findByPk(req.params.id, { include: fullInclude });
+    const penjualan = await PenjualanOffline.findOne({ where: { id: req.params.id, sumber: requestSource(req), is_test: req.user.role === 'TEST' ? 1 : 0 }, include: fullInclude });
     if (!penjualan) return res.status(404).json({ message: 'Data tidak ditemukan' });
     return res.json(applyOfflinePaymentSummary(penjualan));
   } catch (err) {
@@ -383,14 +409,16 @@ async function recalculateStatusOffline(penjualanId) {
   const newStatus = lunas ? 'COMPLETED' : 'ACTIVE';
   if (penjualan.status !== newStatus) {
     await penjualan.update({ status: newStatus });
-    emitDataUpdated('penjualan-offline-list', { updatedBy: penjualan.created_by });
+    emitDataUpdated(penjualan.sumber === 'LUNAREA' ? 'penjualan-lunarea-list' : 'penjualan-offline-list', { updatedBy: penjualan.created_by });
   }
 }
 
 // POST /api/penjualan-offline/:id/pembayaran
-router.post('/:id/pembayaran', authenticate, uploadBuktiOffline.single('bukti_bayar'), async (req, res) => {
-  const t = await sequelize.transaction();
+router.post('/:id/pembayaran', authenticateScoped, uploadBuktiOffline.single('bukti_bayar'), async (req, res) => {
+  const t = await sequelize.transaction({ isolationLevel: 'READ COMMITTED' });
   try {
+    const key = paymentKey(req);
+    await PenjualanOffline.findByPk(req.params.id, { transaction: t, lock: t.LOCK.UPDATE });
     const penjualan = await PenjualanOffline.findByPk(req.params.id, {
       include: [
         { model: PenjualanOfflineItem, as: 'items' },
@@ -431,6 +459,14 @@ router.post('/:id/pembayaran', authenticate, uploadBuktiOffline.single('bukti_ba
       return res.status(400).json({ message: 'Jumlah pembayaran harus lebih dari 0 dan maksimal 999999999.99' });
     }
 
+    const paymentDate = tanggal || new Date().toISOString().split('T')[0];
+    const previous = await replayPayment(PembayaranOffline, { penjualan_offline_id: penjualan.id }, key,
+      { jumlah: jumlahNum, metode: metodeFinal, tanggal: paymentDate, catatan }, t);
+    if (previous) {
+      await t.commit();
+      cleanupUploadedBuktiOffline(req);
+      return res.json({ id: previous.id, duplicatePrevented: true, message: 'Pembayaran sudah tercatat' });
+    }
     const summary = applyOfflinePaymentSummary(penjualan);
     if (summary.total_bayar + jumlahNum > summary.total_tagihan + 0.01) {
       await t.rollback();
@@ -446,25 +482,26 @@ router.post('/:id/pembayaran', authenticate, uploadBuktiOffline.single('bukti_ba
       bukti_bayar: req.file ? req.file.filename : null,
       catatan: catatan || null,
       created_by: req.user.id,
+      request_key: key,
     }, { transaction: t });
 
     await t.commit();
     await recalculateStatusOffline(penjualan.id);
 
     await logAction(req.user.id, 'BUAT_PEMBAYARAN_OFFLINE', `Penjualan Offline #${penjualan.id}, Metode: ${metodeFinal}, Jumlah: ${jumlahNum}`, req.ip);
-    emitDataUpdated(`penjualan-offline:${penjualan.id}`, { updatedBy: req.user.id });
-    emitDataUpdated('penjualan-offline-list', { updatedBy: req.user.id });
+    emitDataUpdated(`penjualan-${requestSource(req).toLowerCase()}:${penjualan.id}`, { updatedBy: req.user.id });
+    emitDataUpdated(requestSource(req) === 'LUNAREA' ? 'penjualan-lunarea-list' : 'penjualan-offline-list', { updatedBy: req.user.id });
 
     return res.status(201).json({ id: pembayaran.id, message: 'Pembayaran berhasil dicatat' });
   } catch (err) {
-    await t.rollback();
+    if (!t.finished) await t.rollback();
     cleanupUploadedBuktiOffline(req);
-    return res.status(500).json({ message: 'Server error', error: err.message });
+    return res.status(err.status || 500).json({ message: err.status ? err.message : 'Server error', error: err.message });
   }
 });
 
 // GET /api/penjualan-offline/:id/pembayaran/:pembayaranId/bukti
-router.get('/:id/pembayaran/:pembayaranId/bukti', authenticate, async (req, res) => {
+router.get('/:id/pembayaran/:pembayaranId/bukti', authenticateScoped, async (req, res) => {
   try {
     const pembayaran = await PembayaranOffline.findOne({
       where: { id: req.params.pembayaranId, penjualan_offline_id: req.params.id },
@@ -485,8 +522,11 @@ router.get('/:id/pembayaran/:pembayaranId/bukti', authenticate, async (req, res)
 });
 
 // PUT /api/penjualan-offline/:id
-router.put('/:id', authenticate, async (req, res) => {
+router.put('/:id', authenticateScoped, async (req, res) => {
   try {
+    if (requestSource(req) === 'LUNAREA' && Array.isArray(req.body.items) && req.body.items.some(item => !String(item.nama_barang || item.nama || '').trim() || !Number.isInteger(Number(item.qty)) || Number(item.qty) <= 0 || !Number.isFinite(Number(item.harga_satuan)) || Number(item.harga_satuan) < 0 || Number(item.diskon || 0) < 0 || Number(item.diskon || 0) > 100)) {
+      return res.status(400).json({ message: 'Nama, kuantitas, harga, atau diskon barang Lunarea tidak valid' });
+    }
     await lockedSale(sequelize, PenjualanOffline, req.params.id, async (penjualan, transaction) => {
       let replaceItems = req.body.items !== undefined;
       if (replaceItems) {
@@ -523,7 +563,9 @@ router.put('/:id', authenticate, async (req, res) => {
         await PenjualanOfflineItem.destroy({ where: { penjualan_offline_id: penjualan.id }, transaction });
         const itemsData = items.map(item => ({
           penjualan_offline_id: penjualan.id,
-          barang_id: item.barang_id,
+          barang_id: requestSource(req) === 'LUNAREA' ? (item.barang_id || `LUNAREA-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`) : item.barang_id,
+          nama_barang: requestSource(req) === 'LUNAREA' ? String(item.nama_barang || item.nama || '').trim() : null,
+          kode_barang: requestSource(req) === 'LUNAREA' ? String(item.kode_barang || '').trim() : null,
           varian_nama: item.varian_nama || null,
           varian_id: item.varian_id || null,
           qty: item.qty,
@@ -536,8 +578,8 @@ router.put('/:id', authenticate, async (req, res) => {
     });
 
     await logAction(req.user.id, 'UPDATE_PENJUALAN_OFFLINE', `ID: ${req.params.id}`, req.ip);
-    emitDataUpdated(`penjualan-offline:${req.params.id}`, { updatedBy: req.user.id });
-    emitDataUpdated('penjualan-offline-list', { updatedBy: req.user.id });
+    emitDataUpdated(`penjualan-${requestSource(req).toLowerCase()}:${req.params.id}`, { updatedBy: req.user.id });
+    emitDataUpdated(requestSource(req) === 'LUNAREA' ? 'penjualan-lunarea-list' : 'penjualan-offline-list', { updatedBy: req.user.id });
     return res.json({ message: 'Data berhasil diupdate' });
   } catch (err) {
     return res.status(err.status || 500).json({ message: err.status ? err.message : 'Server error', error: err.message });
@@ -545,7 +587,7 @@ router.put('/:id', authenticate, async (req, res) => {
 });
 
 // POST /api/penjualan-offline/:id/surat-jalan
-router.post('/:id/surat-jalan', authenticate, async (req, res) => {
+router.post('/:id/surat-jalan', authenticateScoped, async (req, res) => {
   try {
     const penjualan = await PenjualanOffline.findByPk(req.params.id, {
       include: [{ model: PenjualanOfflineItem, as: 'items' }],
@@ -567,7 +609,7 @@ router.post('/:id/surat-jalan', authenticate, async (req, res) => {
     });
 
     await logAction(req.user.id, 'BUAT_SURAT_JALAN', `Nomor: ${nomor_surat}`, req.ip);
-    emitDataUpdated(`penjualan-offline:${penjualan.id}`, { updatedBy: req.user.id });
+    emitDataUpdated(`penjualan-${requestSource(req).toLowerCase()}:${penjualan.id}`, { updatedBy: req.user.id });
     return res.status(201).json({ id: sj.id, nomor_surat, message: 'Surat Jalan berhasil dibuat' });
   } catch (err) {
     return res.status(500).json({ message: 'Server error', error: err.message });
@@ -575,7 +617,7 @@ router.post('/:id/surat-jalan', authenticate, async (req, res) => {
 });
 
 // POST /api/penjualan-offline/:id/invoice
-router.post('/:id/invoice', authenticate, async (req, res) => {
+router.post('/:id/invoice', authenticateScoped, async (req, res) => {
   try {
     const { tanggal, jatuh_tempo } = resolveInvoiceDates(req.body);
     const inv = await lockedSale(sequelize, PenjualanOffline, req.params.id, async (penjualan, transaction) => {
@@ -600,9 +642,9 @@ router.post('/:id/invoice', authenticate, async (req, res) => {
     });
 
     await recalculateStatusOffline(req.params.id);
-    emitDataUpdated('penjualan-offline-list', { updatedBy: req.user.id });
+    emitDataUpdated(requestSource(req) === 'LUNAREA' ? 'penjualan-lunarea-list' : 'penjualan-offline-list', { updatedBy: req.user.id });
     await logAction(req.user.id, 'BUAT_INVOICE', `Nomor: ${inv.nomor_invoice}`, req.ip);
-    emitDataUpdated(`penjualan-offline:${req.params.id}`, { updatedBy: req.user.id });
+    emitDataUpdated(`penjualan-${requestSource(req).toLowerCase()}:${req.params.id}`, { updatedBy: req.user.id });
     return res.status(201).json({ id: inv.id, nomor_invoice: inv.nomor_invoice, message: 'Invoice berhasil dibuat' });
   } catch (err) {
     return res.status(err.status || 500).json({ message: err.status ? err.message : 'Server error', error: err.message });
@@ -610,7 +652,7 @@ router.post('/:id/invoice', authenticate, async (req, res) => {
 });
 
 // POST /api/penjualan-offline/:id/surat-pengantar
-router.post('/:id/surat-pengantar', authenticate, async (req, res) => {
+router.post('/:id/surat-pengantar', authenticateScoped, async (req, res) => {
   try {
     const penjualan = await PenjualanOffline.findByPk(req.params.id);
     if (!penjualan) return res.status(404).json({ message: 'Data tidak ditemukan' });
@@ -632,7 +674,7 @@ router.post('/:id/surat-pengantar', authenticate, async (req, res) => {
     });
 
     await logAction(req.user.id, 'BUAT_SURAT_PENGANTAR', `Nomor: ${nomor_sp}`, req.ip);
-    emitDataUpdated(`penjualan-offline:${penjualan.id}`, { updatedBy: req.user.id });
+    emitDataUpdated(`penjualan-${requestSource(req).toLowerCase()}:${penjualan.id}`, { updatedBy: req.user.id });
     return res.status(201).json({ id: sp.id, nomor_sp, message: 'Surat Pengantar berhasil dibuat' });
   } catch (err) {
     return res.status(500).json({ message: 'Server error', error: err.message });
@@ -640,7 +682,7 @@ router.post('/:id/surat-pengantar', authenticate, async (req, res) => {
 });
 
 // POST /api/penjualan-offline/:id/proses-jual-item
-router.post('/:id/proses-jual-item', authenticate, async (req, res) => {
+router.post('/:id/proses-jual-item', authenticateScoped, async (req, res) => {
   try {
     const { items, faktur, nama_npwp, no_npwp, tanggal } = req.body; // items: array dari { item_id, qty_jual, harga_jual, diskon }; faktur: 'FAKTUR'|'NON_FAKTUR'
     
@@ -761,7 +803,7 @@ router.post('/:id/proses-jual-item', authenticate, async (req, res) => {
       await t.commit();
       
       await logAction(req.user.id, 'PROSES_TERJUAL_DISPLAY', `Dari Display ID: ${display.id} ke Penjualan ID: ${penjualanBaru.id} (${validItemsToProcess.length} items)`, req.ip);
-      emitDataUpdated(`penjualan-offline:${display.id}`, { updatedBy: req.user.id });
+      emitDataUpdated(`penjualan-${requestSource(req).toLowerCase()}:${display.id}`, { updatedBy: req.user.id });
 
       return res.status(200).json({
         message: 'Berhasil memproses penjualan multi-item',
@@ -779,7 +821,7 @@ router.post('/:id/proses-jual-item', authenticate, async (req, res) => {
 // POST /api/penjualan-offline/:id/mutasi-display
 // Pindahkan sebagian/seluruh barang display ke toko/customer lain.
 // Ini bukan penjualan dan bukan pembayaran: asal dikredit, tujuan dibuat DISPLAY + SP baru.
-router.post('/:id/mutasi-display', authenticate, async (req, res) => {
+router.post('/:id/mutasi-display', authenticateScoped, async (req, res) => {
   const t = await sequelize.transaction();
   try {
     const {
@@ -926,9 +968,9 @@ router.post('/:id/mutasi-display', authenticate, async (req, res) => {
     await t.commit();
 
     await logAction(req.user.id, 'MUTASI_DISPLAY', `${nomor_mutasi}: Display #${displayAsal.id} ke #${tujuan.id}`, req.ip);
-    emitDataUpdated(`penjualan-offline:${displayAsal.id}`, { updatedBy: req.user.id });
-    emitDataUpdated(`penjualan-offline:${tujuan.id}`, { updatedBy: req.user.id });
-    emitDataUpdated('penjualan-offline-list', { updatedBy: req.user.id });
+    emitDataUpdated(`penjualan-${requestSource(req).toLowerCase()}:${displayAsal.id}`, { updatedBy: req.user.id });
+    emitDataUpdated(`penjualan-${requestSource(req).toLowerCase()}:${tujuan.id}`, { updatedBy: req.user.id });
+    emitDataUpdated(requestSource(req) === 'LUNAREA' ? 'penjualan-lunarea-list' : 'penjualan-offline-list', { updatedBy: req.user.id });
 
     return res.status(201).json({
       message: 'Mutasi display berhasil dibuat',
@@ -945,7 +987,7 @@ router.post('/:id/mutasi-display', authenticate, async (req, res) => {
 });
 
 // GET /api/penjualan-offline/laku-dari-display/:display_id
-router.get('/laku-dari-display/:display_id', authenticate, async (req, res) => {
+router.get('/laku-dari-display/:display_id', authenticateScoped, async (req, res) => {
   try {
     const rows = await PenjualanOffline.findAll({
       where: { display_source_id: req.params.display_id, is_test: req.user.role === 'TEST' ? 1 : 0 },
@@ -962,7 +1004,7 @@ router.get('/laku-dari-display/:display_id', authenticate, async (req, res) => {
 });
 
 // POST /api/penjualan-offline/sp/:sp_id/sub-sp - buat sub-SP per item
-router.post('/sp/:sp_id/sub-sp', authenticate, async (req, res) => {
+router.post('/sp/:sp_id/sub-sp', authenticateScoped, async (req, res) => {
   try {
     const sp = await SuratPengantar.findByPk(req.params.sp_id, {
       include: [{ model: PenjualanOffline, as: 'penjualan', include: [{ model: PenjualanOfflineItem, as: 'items' }] }],
@@ -997,7 +1039,6 @@ router.post('/sp/:sp_id/sub-sp', authenticate, async (req, res) => {
       urutan: startUrutan + index,
       created_by: req.user.id,
     }));
-
     await SuratPengantarSub.bulkCreate(newSubs);
     await logAction(req.user.id, 'BUAT_SUB_SP', `SP ID: ${sp.id}, +${newSubs.length} sub-SP`, req.ip);
 
@@ -1008,7 +1049,7 @@ router.post('/sp/:sp_id/sub-sp', authenticate, async (req, res) => {
 });
 
 // PATCH /api/penjualan-offline/:id/identitas - edit identitas penerima
-router.patch('/:id/identitas', authenticate, async (req, res) => {
+router.patch('/:id/identitas', authenticateScoped, async (req, res) => {
   if (!['DEV', 'SUPER_ADMIN', 'ADMIN', 'TEST'].includes(req.user.role)) {
     return res.status(403).json({ message: 'Akses ditolak.' });
   }
@@ -1038,8 +1079,8 @@ router.patch('/:id/identitas', authenticate, async (req, res) => {
     await penjualan.update(updates);
     const { logAction } = require('../middleware/logger');
     await logAction(req.user.id, 'EDIT_IDENTITAS_OFFLINE', `Edit identitas penjualan offline #${penjualan.id}`, req.ip);
-    emitDataUpdated(`penjualan-offline:${penjualan.id}`, { updatedBy: req.user.id });
-    emitDataUpdated('penjualan-offline-list', { updatedBy: req.user.id });
+    emitDataUpdated(`penjualan-${requestSource(req).toLowerCase()}:${penjualan.id}`, { updatedBy: req.user.id });
+    emitDataUpdated(requestSource(req) === 'LUNAREA' ? 'penjualan-lunarea-list' : 'penjualan-offline-list', { updatedBy: req.user.id });
 
     return res.json({ message: 'Identitas berhasil diperbarui' });
   } catch (err) {
@@ -1048,7 +1089,7 @@ router.patch('/:id/identitas', authenticate, async (req, res) => {
 });
 
 // PATCH /api/penjualan-offline/:id/status — ubah status manual (admin only)
-router.patch('/:id/status', authenticate, async (req, res) => {
+router.patch('/:id/status', authenticateScoped, async (req, res) => {
   if (!['DEV', 'SUPER_ADMIN', 'ADMIN', 'TEST'].includes(req.user.role)) {
     return res.status(403).json({ message: 'Akses ditolak.' });
   }
@@ -1078,8 +1119,8 @@ router.patch('/:id/status', authenticate, async (req, res) => {
     await penjualan.update({ status });
     const { logAction } = require('../middleware/logger');
     await logAction(req.user.id, 'UPDATE_STATUS_OFFLINE', `Status penjualan offline #${penjualan.id} → ${status}`, req.ip);
-    emitDataUpdated(`penjualan-offline:${penjualan.id}`, { updatedBy: req.user.id });
-    emitDataUpdated('penjualan-offline-list', { updatedBy: req.user.id });
+    emitDataUpdated(`penjualan-${requestSource(req).toLowerCase()}:${penjualan.id}`, { updatedBy: req.user.id });
+    emitDataUpdated(requestSource(req) === 'LUNAREA' ? 'penjualan-lunarea-list' : 'penjualan-offline-list', { updatedBy: req.user.id });
 
     return res.json({ message: 'Status berhasil diperbarui', status });
   } catch (err) {
@@ -1088,7 +1129,7 @@ router.patch('/:id/status', authenticate, async (req, res) => {
 });
 
 // PATCH /api/penjualan-offline/items/:item_id/varian — edit varian item (koreksi salah input)
-router.patch('/items/:item_id/varian', authenticate, async (req, res) => {
+router.patch('/items/:item_id/varian', authenticateScoped, async (req, res) => {
   if (!['DEV', 'SUPER_ADMIN', 'ADMIN', 'TEST'].includes(req.user.role)) {
     return res.status(403).json({ message: 'Akses ditolak.' });
   }
@@ -1104,7 +1145,7 @@ router.patch('/items/:item_id/varian', authenticate, async (req, res) => {
 
     const { logAction } = require('../middleware/logger');
     await logAction(req.user.id, 'EDIT_VARIAN_ITEM', `Item #${item.id} varian → ${varian_nama || '-'}`, req.ip);
-    emitDataUpdated(`penjualan-offline:${item.penjualan_offline_id}`, { updatedBy: req.user.id });
+    emitDataUpdated(`penjualan-${requestSource(req).toLowerCase()}:${item.penjualan_offline_id}`, { updatedBy: req.user.id });
 
     return res.json({ message: 'Varian berhasil diperbarui' });
   } catch (err) {
@@ -1113,12 +1154,13 @@ router.patch('/items/:item_id/varian', authenticate, async (req, res) => {
 });
 
 // POST /api/penjualan-offline/:id/retur
-router.post('/:id/retur', authenticate, async (req, res) => {
+router.post('/:id/retur', authenticateScoped, async (req, res) => {
   if (!['DEV', 'SUPER_ADMIN', 'ADMIN', 'TEST'].includes(req.user.role)) {
     return res.status(403).json({ message: 'Akses ditolak.' });
   }
   const t = await sequelize.transaction();
   try {
+    await PenjualanOffline.findByPk(req.params.id, { transaction: t, lock: t.LOCK.UPDATE });
     const penjualan = await PenjualanOffline.findByPk(req.params.id, {
       include: [
         { model: SuratJalan, as: 'suratJalans' },
@@ -1232,7 +1274,7 @@ router.post('/:id/retur', authenticate, async (req, res) => {
 
     await logAction(req.user.id, 'CATAT_RETUR_OFFLINE',
       `Retur Penjualan Offline #${req.params.id}, ${items.length} item`, req.ip);
-    emitDataUpdated(`penjualan-offline:${req.params.id}`, { updatedBy: req.user.id });
+    emitDataUpdated(`penjualan-${requestSource(req).toLowerCase()}:${req.params.id}`, { updatedBy: req.user.id });
 
     return res.status(201).json({ message: 'Retur berhasil dicatat' });
   } catch (err) {
@@ -1242,7 +1284,7 @@ router.post('/:id/retur', authenticate, async (req, res) => {
 });
 
 // DELETE /api/penjualan-offline/:id/retur/:retur_id
-router.delete('/:id/retur/:retur_id', authenticate, async (req, res) => {
+router.delete('/:id/retur/:retur_id', authenticateScoped, async (req, res) => {
   if (!['DEV', 'SUPER_ADMIN', 'ADMIN', 'TEST'].includes(req.user.role)) {
     return res.status(403).json({ message: 'Akses ditolak.' });
   }
@@ -1255,6 +1297,10 @@ router.delete('/:id/retur/:retur_id', authenticate, async (req, res) => {
       return res.status(404).json({ message: 'Penjualan tidak ditemukan' });
     }
 
+    if (Number(penjualan.is_test) !== 1) {
+      await t.rollback();
+      return res.status(409).json({ message: 'Retur produksi dipertahankan sebagai histori. Gunakan koreksi transaksi.' });
+    }
     const retur = await ReturOffline.findOne({
       where: { id: req.params.retur_id, penjualan_offline_id: req.params.id },
       include: [{ model: PenjualanOfflineItem, as: 'item' }],
@@ -1282,8 +1328,8 @@ router.delete('/:id/retur/:retur_id', authenticate, async (req, res) => {
 
     await logAction(req.user.id, 'HAPUS_RETUR_OFFLINE',
       `Hapus retur #${req.params.retur_id} dari Penjualan Offline #${req.params.id}`, req.ip);
-    emitDataUpdated(`penjualan-offline:${req.params.id}`, { updatedBy: req.user.id });
-    emitDataUpdated('penjualan-offline-list', { updatedBy: req.user.id });
+    emitDataUpdated(`penjualan-${requestSource(req).toLowerCase()}:${req.params.id}`, { updatedBy: req.user.id });
+    emitDataUpdated(requestSource(req) === 'LUNAREA' ? 'penjualan-lunarea-list' : 'penjualan-offline-list', { updatedBy: req.user.id });
 
     return res.json({ message: 'Retur berhasil dihapus dan stok dikoreksi' });
   } catch (err) {

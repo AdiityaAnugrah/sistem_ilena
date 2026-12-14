@@ -134,7 +134,7 @@ router.get('/offline', authenticate, async (req, res) => {
           ...(from || to ? { where: { tanggal: dateWhere } } : {}),
         },
       ],
-      order: [[{ model: SuratPengantar, as: 'suratPengantars' }, 'tanggal', 'DESC'], ['created_at', 'DESC']],
+      order: [['created_at', 'DESC'], ['id', 'DESC']],
       limit: limitInt,
       offset,
       distinct: true,

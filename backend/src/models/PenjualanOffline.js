@@ -4,6 +4,7 @@ const sequelize = require('../config/database');
 const PenjualanOffline = sequelize.define('penjualan_offline', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
   tipe: { type: DataTypes.ENUM('PENJUALAN', 'DISPLAY'), allowNull: false },
+  sumber: { type: DataTypes.ENUM('OFFLINE', 'LUNAREA'), allowNull: false, defaultValue: 'OFFLINE' },
   faktur: { type: DataTypes.ENUM('FAKTUR', 'NON_FAKTUR'), allowNull: false },
   nama_penerima: { type: DataTypes.STRING(100), allowNull: false },
   no_hp_penerima: { type: DataTypes.STRING(20), allowNull: false },

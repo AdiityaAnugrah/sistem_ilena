@@ -1,4 +1,5 @@
 const { validateInteriorTerms } = require('../utils/interiorTerm');
+const { paymentKey, replayPayment } = require('../utils/paymentRequest');
 const { lockedSale, shipmentIds, validateShipments, validateShipmentQuantities, fail } = require('../utils/documentGuards');
 const express = require('express');
 const multer = require('multer');
@@ -243,7 +244,7 @@ router.get('/', authenticate, async (req, res) => {
       ],
       limit: parseInt(limit),
       offset,
-      order: [['created_at', 'DESC']],
+      order: [['created_at', 'DESC'], ['id', 'DESC']],
       distinct: true,
     });
 
@@ -449,12 +450,14 @@ async function detectPaymentFlow(penjualanId, transaction) {
 
 // POST /api/penjualan-interior/:id/pembayaran
 router.post('/:id/pembayaran', authenticate, uploadBukti.single('bukti_bayar'), async (req, res) => {
-  // Use transaction with READ COMMITTED isolation level to prevent race conditions
+  // Lock the parent before reading payments; isolation alone does not serialize inserts.
   const transaction = await sequelize.transaction({
     isolationLevel: Transaction.ISOLATION_LEVELS.READ_COMMITTED,
   });
 
   try {
+    const key = paymentKey(req);
+    await PenjualanInterior.findByPk(req.params.id, { transaction, lock: transaction.LOCK.UPDATE });
     const penjualan = await PenjualanInterior.findByPk(req.params.id, {
       include: [
         { model: PenjualanInteriorItem, as: 'items' },
@@ -468,6 +471,11 @@ router.post('/:id/pembayaran', authenticate, uploadBukti.single('bukti_bayar'), 
     }
 
     const { tipe, jumlah, tanggal, catatan } = req.body;
+    const metode = String(req.body.metode || 'LAINNYA').toUpperCase();
+    const rekening = String(req.body.rekening || '').trim();
+    if (!['TRANSFER', 'TUNAI', 'QRIS', 'EDC', 'MARKETPLACE', 'LAINNYA'].includes(metode) || rekening.length > 120) {
+      throw fail('Metode atau rekening pembayaran tidak valid', 400);
+    }
 
     // Validate payment type
     const validTypes = ['DP', 'TERMIN_1', 'TERMIN_2', 'TERMIN_3', 'PELUNASAN_AKHIR', 'PELUNASAN_PENUH'];
@@ -485,6 +493,14 @@ router.post('/:id/pembayaran', authenticate, uploadBukti.single('bukti_bayar'), 
       return res.status(400).json({ message: 'Jumlah pembayaran harus lebih dari 0 dan maksimal 999999999.99' });
     }
 
+    const paymentDate = tanggal || new Date().toISOString().split('T')[0];
+    const previous = await replayPayment(PembayaranInterior, { penjualan_interior_id: penjualan.id }, key,
+      { jumlah: jumlahNum, tipe, tanggal: paymentDate, metode, rekening, catatan }, transaction);
+    if (previous) {
+      await transaction.commit();
+      cleanupUploadedBukti(req);
+      return res.json({ id: previous.id, duplicatePrevented: true, message: 'Pembayaran sudah tercatat' });
+    }
     // Detect payment flow using transaction
     const { hasDP, hasPelunasanPenuh, existingPayments } = await detectPaymentFlow(req.params.id, transaction);
 
@@ -521,7 +537,7 @@ router.post('/:id/pembayaran', authenticate, uploadBukti.single('bukti_bayar'), 
     // Calculate Grand Total
     const subtotal = penjualan.items.reduce((s, i) => s + parseFloat(i.subtotal || 0), 0);
 
-    const grandTotal = interiorTotal(penjualan, subtotal).total;
+    const grandTotal = interiorTotal(penjualan, subtotal, penjualan.items).total;
 
     // Rule: PELUNASAN_PENUH amount must equal Grand Total (within 0.01 tolerance)
     if (tipe === 'PELUNASAN_PENUH') {
@@ -569,6 +585,9 @@ router.post('/:id/pembayaran', authenticate, uploadBukti.single('bukti_bayar'), 
       bukti_bayar: req.file ? req.file.filename : null,
       catatan: catatan || null,
       created_by: req.user.id,
+      metode,
+      rekening: rekening || null,
+      request_key: key,
     }, { transaction });
 
     await transaction.commit();
@@ -579,9 +598,9 @@ router.post('/:id/pembayaran', authenticate, uploadBukti.single('bukti_bayar'), 
     emitDataUpdated(`penjualan-interior:${req.params.id}`, { updatedBy: req.user.id });
     return res.status(201).json({ id: pembayaran.id, message: 'Pembayaran berhasil ditambahkan' });
   } catch (err) {
-    await transaction.rollback();
+    if (!transaction.finished) await transaction.rollback();
     cleanupUploadedBukti(req);
-    return res.status(500).json({ message: 'Server error', error: err.message });
+    return res.status(err.status || 500).json({ message: err.status ? err.message : 'Server error', error: err.message });
   }
 });
 

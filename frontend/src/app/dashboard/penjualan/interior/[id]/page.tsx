@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import api from '@/lib/api';
 import { interiorGoodsAmounts, interiorItemAmounts } from '@/lib/interiorVat';
@@ -255,6 +255,10 @@ export default function PenjualanInteriorDetail() {
   const [bayarJumlah, setBayarJumlah] = useState('');
   const [bayarTanggal, setBayarTanggal] = useState(new Date().toISOString().split('T')[0]);
   const [bayarCatatan, setBayarCatatan] = useState('');
+  const paymentRequest = useRef({ signature: '', key: '' });
+  const paymentPending = useRef(false);
+  const [bayarMetode, setBayarMetode] = useState('LAINNYA');
+  const [bayarRekening, setBayarRekening] = useState('');
   const [bayarBukti, setBayarBukti] = useState<File | null>(null);
   const [sjTanggal, setSjTanggal] = useState(new Date().toISOString().split('T')[0]);
   const [sjCatatan, setSjCatatan] = useState('');
@@ -443,14 +447,21 @@ export default function PenjualanInteriorDetail() {
   };
 
   const createPembayaran = async () => {
+    if (paymentPending.current) return;
     if (!bayarJumlah) { toast.error('Jumlah wajib diisi'); return; }
     if (!bayarBukti) {
       const lanjut = window.confirm('Bukti pembayaran belum diupload. Tetap simpan pembayaran tanpa bukti?');
       if (!lanjut) return;
     }
+    paymentPending.current = true;
     setDocLoading(true);
     try {
+      const signature = JSON.stringify([id, bayarTipe, bayarMetode, bayarRekening, bayarJumlah, bayarTanggal, bayarCatatan]);
+      if (paymentRequest.current.signature !== signature) paymentRequest.current = { signature, key: crypto.randomUUID() };
       const formData = new FormData();
+      formData.append('request_key', paymentRequest.current.key);
+      formData.append('metode', bayarMetode);
+      formData.append('rekening', bayarRekening);
       formData.append('tipe', bayarTipe);
       formData.append('jumlah', bayarJumlah);
       formData.append('tanggal', bayarTanggal);
@@ -460,11 +471,12 @@ export default function PenjualanInteriorDetail() {
       await api.post(`/penjualan-interior/${id}/pembayaran`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
+      paymentRequest.current = { signature: '', key: '' };
       toast.success('Pembayaran berhasil!');
       setModal(null); setBayarJumlah(''); setBayarBukti(null); fetchData();
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Gagal');
-    } finally { setDocLoading(false); }
+    } finally { paymentPending.current = false; setDocLoading(false); }
   };
 
   const openPembayaranGlobal = () => {
@@ -1590,6 +1602,12 @@ export default function PenjualanInteriorDetail() {
                 <ModalInput label="Jumlah (Rp)" type="number" value={bayarJumlah} onChange={(e: any) => setBayarJumlah(e.target.value)} placeholder="0" />
               )}
               <ModalInput label="Tanggal Pembayaran" type="date" value={bayarTanggal} onChange={(e: any) => setBayarTanggal(e.target.value)} />
+              <label className="block text-xs font-semibold mb-2">Metode pembayaran
+                <select aria-label="Metode pembayaran" value={bayarMetode} onChange={e => setBayarMetode(e.target.value)} className="block w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 mt-1">
+                  <option value="LAINNYA">Belum diklasifikasi</option><option value="TRANSFER">Transfer bank</option><option value="TUNAI">Tunai</option><option value="QRIS">QRIS</option><option value="EDC">EDC / Kartu</option><option value="MARKETPLACE">Marketplace</option>
+                </select>
+              </label>
+              {bayarMetode === 'TRANSFER' && <ModalInput label="Nama bank / rekening tujuan" value={bayarRekening} onChange={(e: any) => setBayarRekening(e.target.value)} />}
               <ModalInput label="Catatan (opsional)" value={bayarCatatan} onChange={(e: any) => setBayarCatatan(e.target.value)} />
               <div>
                 <label className="block text-xs font-semibold mb-1.5" style={{ color: '#475569' }}>Upload Bukti Pembayaran (opsional)</label>

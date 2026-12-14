@@ -43,7 +43,7 @@ function route(name, m, sourceRoot = root) {
   const requireMock = id => {
     if (id === '../models') return m;
     if (id === '../models/BarangTest') return {};
-    if (id === '../middleware/auth') return { authenticate() {}, requireAdminOrAbove() {} };
+    if (id === '../middleware/auth') return { authenticate(_req, _res, next) { next(); }, requireAdminOrAbove() {} };
     if (id === '../middleware/logger') return { logAction: async () => {} };
     if (id === '../socket') return { emitDataUpdated(...args) { (m.__events ||= []).push(args); } };
     if (id === '../utils/generateNomor') return new Proxy({}, { get: () => async () => 'FIXTURE-REF' });

@@ -19,7 +19,7 @@ function validateSettlement(body) {
 function assertGatewayAvailable(payments, refunds, settlements, proposed) {
   const events = [
     ...payments.map(row => ({ tanggal: row.tanggal, priority: 0, amount: Number(row.jumlah) })),
-    ...refunds.map(row => ({ tanggal: row.tanggal, priority: 1, amount: -Number(row.jumlah_refund) })),
+    ...refunds.filter(row => !row.sumber_refund || row.sumber_refund === 'GATEWAY').map(row => ({ tanggal: row.tanggal, priority: 1, amount: -Number(row.jumlah_refund) })),
     ...settlements.map(row => ({ tanggal: row.tanggal, priority: 2, amount: -Number(row.jumlah_bruto) })),
     { tanggal: proposed.tanggal, priority: 2, amount: -proposed.jumlah_bruto },
   ].sort((a, b) => String(a.tanggal).localeCompare(String(b.tanggal)) || a.priority - b.priority);

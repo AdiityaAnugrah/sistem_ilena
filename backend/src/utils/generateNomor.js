@@ -159,13 +159,13 @@ const generateNomorSJOnline = async (faktur, tanggal, isTest = false) => {
  * FAKTUR:     0001/INV-OL/CBM/09/2026
  * NON_FAKTUR: NF0001/INV-OL/CBM/09/2026
  */
-const generateNomorInvoiceOnline = async (faktur, tanggal, isTest = false) => {
+const generateNomorInvoiceOnline = async (faktur, tanggal, isTest = false, transaction) => {
   const d = dayjs(tanggal);
   const bulan = d.month() + 1;
   const tahun = d.year();
   const base = faktur === 'FAKTUR' ? 'INV_ONLINE_FAKTUR' : 'INV_ONLINE_NON_FAKTUR';
   const tipe = isTest ? `TEST_${base}` : base;
-  const num = await getNextNumber(tipe, tahun);
+  const num = await getNextNumber(tipe, tahun, transaction);
   const padded = String(num).padStart(4, '0');
   const mm = String(bulan).padStart(2, '0');
   const prefix = faktur === 'FAKTUR' ? '' : 'NF';

@@ -82,7 +82,7 @@ router.get('/rekap', authenticate, async (req, res) => {
     const dateError = financeDateRangeError(req.query);
     if (dateError) return res.status(400).json({ message: dateError });
     const { from, to, search, sumber, faktur, page = 1, limit = 25, all } = req.query;
-    const sourceFilter = ['OFFLINE', 'INTERIOR', 'ONLINE'].includes(String(sumber || '').toUpperCase()) ? String(sumber).toUpperCase() : '';
+    const sourceFilter = ['OFFLINE', 'LUNAREA', 'INTERIOR', 'ONLINE'].includes(String(sumber || '').toUpperCase()) ? String(sumber).toUpperCase() : '';
     const fakturFilter = ['FAKTUR', 'NON_FAKTUR'].includes(String(faktur || '').toUpperCase()) ? String(faktur).toUpperCase() : '';
     let entries = (await buildPiutangEntries(req.user.role === 'TEST' ? 1 : 0, sourceFilter, to, { faktur: fakturFilter, search }))
       .filter(entry => entryMatches(entry, { sumber: sourceFilter, faktur: fakturFilter }));
@@ -141,6 +141,7 @@ router.get('/rekap', authenticate, async (req, res) => {
     const summary = allRows.reduce(addSummary, emptySummary());
     const breakdown = {
       OFFLINE: { total: emptySummary(), FAKTUR: emptySummary(), NON_FAKTUR: emptySummary() },
+      LUNAREA: { total: emptySummary(), FAKTUR: emptySummary(), NON_FAKTUR: emptySummary() },
       INTERIOR: { total: emptySummary(), FAKTUR: emptySummary(), NON_FAKTUR: emptySummary() },
       ONLINE: { total: emptySummary(), FAKTUR: emptySummary(), NON_FAKTUR: emptySummary() },
     };
@@ -172,7 +173,7 @@ router.get('/detail', authenticate, async (req, res) => {
     const dateError = financeDateRangeError(req.query);
     if (dateError) return res.status(400).json({ message: dateError });
     const { from, to, search, sumber, faktur, customer_key, page = 1, limit = 100, all } = req.query;
-    const sourceFilter = ['OFFLINE', 'INTERIOR', 'ONLINE'].includes(String(sumber || '').toUpperCase()) ? String(sumber).toUpperCase() : '';
+    const sourceFilter = ['OFFLINE', 'LUNAREA', 'INTERIOR', 'ONLINE'].includes(String(sumber || '').toUpperCase()) ? String(sumber).toUpperCase() : '';
     const fakturFilter = ['FAKTUR', 'NON_FAKTUR'].includes(String(faktur || '').toUpperCase()) ? String(faktur).toUpperCase() : '';
     let allEntries = (await buildPiutangEntries(req.user.role === 'TEST' ? 1 : 0, sourceFilter, to, { faktur: fakturFilter, customer_key, search }))
       .filter(entry => entryMatches(entry, { customer_key, sumber: sourceFilter, faktur: fakturFilter }));

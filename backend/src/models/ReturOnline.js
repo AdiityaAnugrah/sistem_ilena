@@ -14,6 +14,7 @@ const ReturOnline = sequelize.define('retur_online', {
   tanggal: { type: DataTypes.DATEONLY, allowNull: false },
   catatan: { type: DataTypes.TEXT, allowNull: true },
   created_by: { type: DataTypes.INTEGER },
+  sumber_refund: { type: DataTypes.STRING(20), allowNull: true },
 }, {
   timestamps: true,
   createdAt: 'created_at',

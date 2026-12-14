@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { selectLatestBySale, selectFirstBySale } = require('./financialDocuments');
+const { selectLatestBySale, selectFirstBySale, uniqueRecords } = require('./financialDocuments');
 const { createInteriorFinance } = require('./interiorFinance');
 const { buildEffectiveInteriorInvoices, subInvoiceTerms } = require('./interiorReceivables');
 const { buildOnlineJournal } = require('./onlineJournal');
@@ -31,7 +31,7 @@ function allocate(documents, payments, credits) {
       const used = Math.min(state.advance, row.gross);
       state.due += row.gross - used; state.advance -= used; state.paid += used;
       ledger(row.id, 'INVOICE', row.gross, 0, row.keterangan);
-      post(row.id, row.gross ? 'INVOICE' : 'PENYESUAIAN_PPN', row.gross, [line('1201', row.gross), line(row.sumber === 'OFFLINE' ? '4101' : '4102', 0, row.net), ...(row.tax ? [line('2101', 0, row.tax)] : [])], row.keterangan);
+      post(row.id, row.gross ? 'INVOICE' : 'PENYESUAIAN_PPN', row.gross, [line('1201', row.gross), line(({ OFFLINE: '4101', LUNAREA: '4104', INTERIOR: '4102' })[row.sumber] || '4103', 0, row.net), ...(row.tax ? [line('2101', 0, row.tax)] : [])], row.keterangan);
       ledger(`${row.id}-UM`, 'UANG_MUKA_TERPAKAI', 0, used, `Uang muka dipakai untuk Invoice ${row.sumber === 'INTERIOR' ? 'Interior' : 'Offline'} ${row.referensi}`);
       post(`${row.id}-UM`, 'UANG_MUKA_TERPAKAI', used, [line('2102', used), line('1201', 0, used)], 'Uang muka dipakai untuk invoice');
     } else if (row.event === 'PAYMENT') {
@@ -44,7 +44,7 @@ function allocate(documents, payments, credits) {
       const applied = Math.min(state.due, row.gross), excess = row.gross - applied;
       state.due -= applied; state.advance += excess; state.paid = Math.max(0, state.paid - excess);
       ledger(row.id, 'RETUR', 0, applied, row.keterangan);
-      post(row.id, 'RETUR', row.gross, [line('4201', row.net), ...(row.tax ? [line('2101', row.tax)] : []), ...(applied ? [line('1201', 0, applied)] : []), ...(excess ? [line('2102', 0, excess)] : [])], row.keterangan);
+      post(row.id, 'RETUR', row.gross, [line(row.sumber === 'LUNAREA' ? '4204' : row.sumber === 'INTERIOR' ? '4202' : '4201', row.net), ...(row.tax ? [line('2101', row.tax)] : []), ...(applied ? [line('1201', 0, applied)] : []), ...(excess ? [line('2102', 0, excess)] : [])], row.keterangan);
     }
   }
   return { entries, journal, balances };
@@ -56,13 +56,13 @@ function createInvoiceBasis(models) {
     const documents = [], payments = [], credits = [], onlineEntries = [], onlineJournal = [];
     const interiorHistory = [];
     const documentWhere = to ? { tanggal: { [Op.lte]: to } } : {};
-    const sources = ['OFFLINE', 'INTERIOR', 'ONLINE'].filter(value => !source || value === source);
+    const sources = ['OFFLINE', 'LUNAREA', 'INTERIOR', 'ONLINE'].filter(value => !source || value === source);
     for (const sumber of sources) {
-      const suffix = sumber === 'OFFLINE' ? 'Offline' : sumber === 'INTERIOR' ? 'Interior' : 'Online';
+      const suffix = ['OFFLINE', 'LUNAREA'].includes(sumber) ? 'Offline' : sumber === 'INTERIOR' ? 'Interior' : 'Online';
       const parent = models[`Penjualan${suffix}`], item = models[`Penjualan${suffix}Item`];
-      const invoiceModel = sumber === 'OFFLINE' ? models.Invoice : models[`Invoice${suffix}`];
+      const invoiceModel = ['OFFLINE', 'LUNAREA'].includes(sumber) ? models.Invoice : models[`Invoice${suffix}`];
       const paymentModel = models[`Pembayaran${suffix}`];
-      const saleWhere = { is_test: isTest, ...(scope.faktur ? { faktur: scope.faktur } : {}) };
+      const saleWhere = { is_test: isTest, ...(['OFFLINE', 'LUNAREA'].includes(sumber) ? { sumber } : {}), ...(scope.faktur ? { faktur: scope.faktur } : {}) };
       if (sumber === 'INTERIOR' && !scope.customer_key && scope.search) {
         saleWhere.id = { [Op.in]: await searchInteriorProjects(models, saleWhere, documentWhere, scope.search) };
       } else if (scope.customer_key) {
@@ -74,21 +74,21 @@ function createInvoiceBasis(models) {
       }
       if (Array.isArray(scope.saleIds)) saleWhere[Op.and] = [{ id: { [Op.in]: scope.saleIds } }];
       const include = [{ model: parent, as: 'penjualan', where: saleWhere, include: [{ model: item, as: 'items' }] }];
-      const [invoices, paid, subs, returned, settled] = await Promise.all([
+      const [invoices, paid, subs, returned, settled] = (await Promise.all([
         invoiceModel.findAll({ where: documentWhere, include }),
         withPayments ? paymentModel.findAll({ where: documentWhere, include: [{ model: parent, as: 'penjualan', where: saleWhere }] }) : [],
         sumber === 'INTERIOR' ? models.ProformaInvoice.findAll({ where: { ...documentWhere, nomor_sub_invoice: { [Op.ne]: null } }, include }) : [],
-        sumber === 'OFFLINE' ? models.ReturOffline.findAll({ where: documentWhere, include: [{ model: parent, as: 'penjualan', where: saleWhere }, { model: item, as: 'item' }] })
+        ['OFFLINE', 'LUNAREA'].includes(sumber) ? models.ReturOffline.findAll({ where: documentWhere, include: [{ model: parent, as: 'penjualan', where: saleWhere }, { model: item, as: 'item' }] })
           : sumber === 'ONLINE' ? models.ReturOnline.findAll({ where: { ...documentWhere, tipe: 'PENGEMBALIAN_DANA' }, include }) : [],
         sumber === 'ONLINE' ? models.PencairanOnline.findAll({ where: documentWhere, include }) : [],
-      ]);
+      ])).map(uniqueRecords);
       const normalize = (row, id, amount, keterangan) => {
         const sale = plain(row.penjualan), saleId = Number(row[`penjualan_${sumber.toLowerCase()}_id`] || sale?.id);
         return { id: `${sumber}-${id}`, sumber, saleId, sale, raw: row, tanggal: row.tanggal,
           customer: sale?.nama_customer || sale?.nama_penerima || sale?.nama_pelanggan || 'Tanpa Nama',
           faktur: sale?.faktur || 'NON_FAKTUR', no_po: sale?.no_po || sale?.id_pesanan || '',
           referensi: row.nomor_invoice || row.tipe || row.metode || sale?.id_pesanan || '',
-          detail_url: `/dashboard/penjualan/${sumber.toLowerCase()}/${saleId}`,
+          detail_url: `/dashboard/penjualan/${sumber.toLowerCase() === 'lunarea' ? 'lunarea' : sumber.toLowerCase()}/${saleId}`,
           bukti_endpoint: row.bukti_bayar ? `/penjualan-${sumber.toLowerCase()}/${saleId}/pembayaran/${row.id}/bukti` : null,
           net: amount.net || 0, tax: amount.tax || 0, gross: amount.gross || 0, keterangan };
       };
@@ -143,7 +143,7 @@ function createInvoiceBasis(models) {
           const ppn = money(subtotal * Number(invoice.ppn_persen || 0) / 100);
           return { subtotal, ppn, total: subtotal + ppn };
         })();
-        const label = sumber === 'INTERIOR' ? 'Interior' : 'Offline';
+        const label = sumber === 'INTERIOR' ? 'Interior' : sumber === 'LUNAREA' ? 'Lunarea' : 'Offline';
         const doc = normalize(invoice, `INVOICE-${invoice.ledgerKey ?? invoice.id}`, { net: amount.subtotal, tax: amount.ppn, gross: amount.total }, `${invoice.documentType === 'SUB_INVOICE' ? 'Sub-Invoice' : 'Invoice'} ${label} ${invoice.nomor_invoice}`);
         if (doc.gross > 0 || doc.net || doc.tax) { sourceDocuments.push(doc); documents.push(doc); }
       }
@@ -151,7 +151,7 @@ function createInvoiceBasis(models) {
         const amount = money(pay.jumlah);
         if (amount > 0) payments.push(normalize(pay, `PEMBAYARAN-${pay.id}`, { gross: amount }, `Pembayaran ${suffix} ${pay.tipe || pay.metode || ''}${pay.catatan ? ` - ${pay.catatan}` : ''}`));
       }
-      if (sumber === 'OFFLINE') {
+      if (['OFFLINE', 'LUNAREA'].includes(sumber)) {
         const billed = new Map(sourceDocuments.map(row => [row.saleId, row]));
         const cumulative = new Map();
         for (const row of [...returned].sort((a, b) => String(a.tanggal).localeCompare(String(b.tanggal)) || a.id - b.id)) {

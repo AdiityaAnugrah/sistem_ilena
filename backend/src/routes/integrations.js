@@ -1,4 +1,6 @@
 const express = require('express');
+const { createHash } = require('crypto');
+const { fail } = require('../utils/documentGuards');
 const { Op, QueryTypes } = require('sequelize');
 const {
   sequelize,
@@ -6,6 +8,7 @@ const {
   PenjualanOnline,
   PenjualanOnlineItem,
   PembayaranOnline,
+  PencairanOnline,
   ReturOnline,
   SuratJalanOnline,
   InvoiceOnline,
@@ -59,7 +62,7 @@ function normalizeItems(items) {
         && !['voucher', 'flash sale', 'biaya admin', 'biaya ongkir'].includes(id);
     })
     .map((item) => {
-      const qty = Math.max(1, Number(item.quantity || item.qty || 1));
+      const qty = Number(item.quantity ?? item.qty ?? 1);
       const price = money(item.price ?? item.harga_satuan ?? item.harga ?? 0);
       return {
         website_id: clean(item.id || item.barang_id || item.sku || ''),
@@ -71,7 +74,7 @@ function normalizeItems(items) {
         varian_id: item.varian_id ? String(item.varian_id) : null,
       };
     })
-    .filter((item) => item.qty > 0 && item.price >= 0);
+;
 }
 
 async function findBarang(item, isTest) {
@@ -132,8 +135,8 @@ async function resolveItemRows(items, isTest) {
 function normalizeWebsiteStatus(status) {
   const raw = String(status || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   const map = {
-    proses: 'PEMBAYARAN_BERHASIL',
-    diproses: 'PEMBAYARAN_BERHASIL',
+    proses: 'MENUNGGU_PEMBAYARAN',
+    diproses: 'MENUNGGU_PEMBAYARAN',
     paid: 'PEMBAYARAN_BERHASIL',
     settlement: 'PEMBAYARAN_BERHASIL',
     capture: 'PEMBAYARAN_BERHASIL',
@@ -156,7 +159,7 @@ function normalizeWebsiteStatus(status) {
     failed: 'DIBATALKAN',
     gagal: 'DIBATALKAN',
   };
-  return map[raw] || 'PEMBAYARAN_BERHASIL';
+  return map[raw] || null;
 }
 
 function isPaidWebsiteStatus(status) {
@@ -180,29 +183,69 @@ function systemNote(orderId, status, extra = '') {
   return `Order otomatis dari ilenafurniture.com (${orderId}) | Sumber: WEBSITE_ILENA | Status Website: ${systemNoteStatus(status)}${suffix}`;
 }
 
-function integrationLockName(orderId, isTest) {
-  return `ilena_web_order:${isTest ? 'test' : 'prod'}:${String(orderId).slice(0, 120)}`;
+async function withOrderLock(orderId, isTest, work) {
+  const lockName = 'web:' + createHash('sha256').update(String(isTest) + ':' + orderId).digest('hex').slice(0, 55);
+  const transaction = await sequelize.transaction({ isolationLevel: 'READ COMMITTED' });
+  let acquired = false;
+  try {
+    const rows = await sequelize.query('SELECT GET_LOCK(:lockName, 10) AS locked', {
+      replacements: { lockName }, type: QueryTypes.SELECT, transaction,
+    });
+    acquired = Number(rows?.[0]?.locked) === 1;
+    if (!acquired) throw fail('Order sedang diproses, coba ulang beberapa detik lagi', 409);
+    const result = await work(transaction);
+    // Commit before releasing the connection-scoped lock, on the same connection.
+    await sequelize.query('COMMIT', { transaction });
+    return result;
+  } catch (error) {
+    if (!transaction.finished) await sequelize.query('ROLLBACK', { transaction }).catch(() => {});
+    throw error;
+  } finally {
+    if (acquired) await sequelize.query('SELECT RELEASE_LOCK(:lockName)', { replacements: { lockName }, transaction }).catch(() => {});
+    // Sequelize returns the pinned connection to the pool here, after lock release.
+    if (!transaction.finished) await transaction.rollback();
+  }
 }
 
-async function acquireOrderLock(orderId, isTest) {
-  const lockName = integrationLockName(orderId, isTest);
-  const rows = await sequelize.query('SELECT GET_LOCK(:lockName, 10) AS locked', {
-    replacements: { lockName },
-    type: QueryTypes.SELECT,
-  });
-  return Number(rows?.[0]?.locked || 0) === 1 ? lockName : null;
+async function cancelWebsiteOrder(online, transaction) {
+  if (online.channel !== 'WEBSITE') throw fail('Order input manual tetap dipertahankan', 409);
+  const where = { penjualan_online_id: online.id };
+  const [payment, invoice, shipment, refund, payout] = await Promise.all([
+    PembayaranOnline.findOne({ where, transaction }), InvoiceOnline.findOne({ where, transaction }),
+    SuratJalanOnline.findOne({ where, transaction }), ReturOnline.findOne({ where, transaction }),
+    PencairanOnline.findOne({ where, transaction }),
+  ]);
+  if (payment || invoice || shipment || refund || payout) throw fail('Order memiliki transaksi atau dokumen. Gunakan proses retur/refund; riwayat tetap dipertahankan.', 409);
+  if (online.status === 'DIBATALKAN') return;
+  const items = await PenjualanOnlineItem.findAll({ where, transaction });
+  if (Number(online.kurangi_stok) === 1) await adjustStok(items.map(row => ({ ...row.toJSON(), _matched: true })), online.is_test === 1, 'restore', transaction);
+  await online.update({ status: 'DIBATALKAN', kurangi_stok: 0, catatan: systemNote(online.id_pesanan, 'cancelled') }, { transaction });
 }
 
-async function releaseOrderLock(lockName) {
-  if (!lockName) return;
-  await sequelize.query('SELECT RELEASE_LOCK(:lockName)', { replacements: { lockName } }).catch(() => {});
+function checkoutAmounts(payload, items) {
+  const itemTotal = items.reduce((sum, row) => sum + row.subtotal, 0);
+  const gross = money(payload?.data_mid?.gross_amount ?? payload.gross_amount ?? payload.total ?? itemTotal);
+  const discount = money(payload.diskon_order ?? payload.discount_total ?? 0);
+  const fees = money(payload.biaya_lain ?? payload.admin_fee ?? 0);
+  const shippingValue = payload.ongkir ?? payload.shipping_cost;
+  const shipping = shippingValue == null ? gross - itemTotal - fees + discount : money(shippingValue);
+  if (![gross, discount, fees, shipping].every(value => Number.isSafeInteger(value) && value >= 0) || discount > itemTotal + shipping + fees || itemTotal + shipping + fees - discount !== gross) {
+    throw fail('Total checkout tidak cocok dengan barang, ongkir, biaya, dan diskon. Kirim komponen nominal yang lengkap.', 422);
+  }
+  return { gross, ongkir: shipping, biaya_lain: fees, diskon_order: discount };
 }
 
-async function adjustStok(rows, isTest, direction = 'deduct') {
+function paymentDate(payload) {
+  const value = clean(payload.payment_date || payload.data_mid?.settlement_time || payload.data_mid?.transaction_time || payload.transaction_time || new Date().toISOString()).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) throw fail('Tanggal pembayaran tidak valid', 422);
+  return value;
+}
+
+async function adjustStok(rows, isTest, direction = 'deduct', transaction) {
   const BarangModel = isTest ? BarangTest : Barang;
   for (const row of rows) {
     if (!row._matched || !row.barang_id) continue;
-    const barang = await BarangModel.findByPk(row.barang_id);
+    const barang = await BarangModel.findByPk(row.barang_id, { transaction, ...(transaction ? { lock: transaction.LOCK.UPDATE } : {}) });
     if (!barang || !barang.varian) continue;
     let varians = [];
     try { varians = JSON.parse(barang.varian); } catch { varians = []; }
@@ -219,7 +262,7 @@ async function adjustStok(rows, isTest, direction = 'deduct') {
       return { ...v, stok: String(Math.max(0, Number(v.stok || 0) + delta)) };
     });
 
-    if (updated) await barang.update({ varian: JSON.stringify(varians) });
+    if (updated) await barang.update({ varian: JSON.stringify(varians) }, { transaction });
   }
 }
 
@@ -233,219 +276,93 @@ function checkToken(req, res, next) {
 }
 
 router.post('/ilena-web-order', checkToken, async (req, res) => {
-  const payload = req.body || {};
-  const dryRun = req.get('X-Ilena-Dry-Run') === 'true' || req.get('X-Dry-Run') === 'true' || payload.dry_run === true;
-  const orderId = clean(payload.order_id || payload.id_pesanan || payload.saleNumber || '');
-  const email = clean(payload.email || payload.customer_email || '').toLowerCase();
-  const isTest = payload.is_test === true || payload.is_test === 1 || TEST_EMAILS.includes(email);
-  const items = normalizeItems(payload.items || []);
-  const websiteStatus = clean(payload.status || payload.order_status || payload.transaction_status || 'Proses');
-  const normalizedWebsiteStatus = systemNoteStatus(websiteStatus);
-  const isPaidOrder = isPaidWebsiteStatus(websiteStatus);
-  const isCancelledOrder = isCancelledWebsiteStatus(websiteStatus);
-  const grossAmount = money(payload?.data_mid?.gross_amount ?? payload.gross_amount ?? payload.total ?? items.reduce((s, i) => s + i.subtotal, 0));
-
-  if (!orderId || !items.length) {
-    return res.status(400).json({ success: false, message: 'order_id dan items wajib diisi' });
-  }
-
-  const itemRows = await resolveItemRows(items, isTest);
-  const itemTotal = itemRows.reduce((s, item) => s + Number(item.subtotal || 0), 0);
-  const ongkir = Math.max(0, grossAmount - itemTotal);
-  const createdBy = Number(process.env.WEBSITE_ORDER_USER_ID || 1);
-
-  if (dryRun) {
-    return res.json({
-      success: true,
-      message: 'Dry run berhasil, data tidak disimpan',
-      data: {
-        dryRun: true,
-        orderId,
-        channel: 'WEBSITE',
-        status: 'DIPROSES',
-        websiteStatus: normalizedWebsiteStatus,
-        isTest,
-        customerName: clean(payload.nama_pen || payload.nama || payload.customer_name || 'Customer Website'),
-        itemCount: itemRows.length,
-        matchedItemCount: itemRows.filter((row) => row._matched).length,
-      },
-    });
-  }
-
-  let lockName = null;
   try {
-    lockName = await acquireOrderLock(orderId, isTest);
-    if (!lockName) {
-      return res.status(409).json({
-        success: false,
-        message: 'Order sedang diproses, coba ulang beberapa detik lagi',
-        data: { orderId, locked: true, isTest },
-      });
-    }
-
-    const existing = await PenjualanOnline.findOne({
-      where: { id_pesanan: orderId, is_test: isTest ? 1 : 0 },
-    });
-    if (existing) {
-      if (isCancelledOrder) {
-        if (existing.channel !== 'WEBSITE') {
-          return res.json({
-            success: true,
-            message: 'Nomor order sudah ada dari input sistem, pembatalan website tidak menghapus data manual',
-            data: { id: existing.id, orderId, action: 'manual_order_preserved', duplicatePrevented: true, isTest, websiteStatus: normalizedWebsiteStatus },
-          });
+    const payload = req.body || {};
+    const orderId = clean(payload.order_id || payload.id_pesanan || payload.saleNumber);
+    const email = clean(payload.email || payload.customer_email).toLowerCase();
+    const isTest = payload.is_test === true || payload.is_test === 1 || TEST_EMAILS.includes(email);
+    const rawStatus = payload.data_mid?.transaction_status || payload.transaction_status || payload.status || payload.order_status;
+    const status = normalizeWebsiteStatus(rawStatus);
+    if (!orderId || orderId.length > 120) throw fail('order_id wajib diisi dan maksimal 120 karakter', 400);
+    if (!status) throw fail('Status pembayaran website belum dikenali', 422);
+    const isPaid = status === 'PEMBAYARAN_BERHASIL';
+    const cancelled = status === 'DIBATALKAN';
+    const items = normalizeItems(payload.items || []);
+    if (!cancelled && (!items.length || items.some(item => !Number.isSafeInteger(item.qty) || item.qty <= 0 || !Number.isSafeInteger(item.price) || item.price < 0))) throw fail('Daftar barang tidak valid', 400);
+    const amounts = cancelled ? null : checkoutAmounts(payload, items);
+    const paidDate = isPaid ? paymentDate(payload) : null;
+    const dryRun = req.get('X-Ilena-Dry-Run') === 'true' || req.get('X-Dry-Run') === 'true' || payload.dry_run === true;
+    if (dryRun) return res.json({ success: true, data: { dryRun: true, orderId, channel: 'WEBSITE', websiteStatus: status, isTest, ...amounts } });
+    const result = await withOrderLock(orderId, isTest, async transaction => {
+      const existing = await PenjualanOnline.findOne({ where: { id_pesanan: orderId, is_test: isTest ? 1 : 0 }, transaction, lock: transaction.LOCK.UPDATE });
+      if (existing) {
+        if (cancelled) {
+          await cancelWebsiteOrder(existing, transaction);
+          return { id: existing.id, orderId, action: 'cancelled_preserved', duplicatePrevented: true, isTest };
         }
-        const existingItems = await PenjualanOnlineItem.findAll({ where: { penjualan_online_id: existing.id } });
-        const tDelete = await sequelize.transaction();
-        try {
-          await ReturOnline.destroy({ where: { penjualan_online_id: existing.id }, transaction: tDelete });
-          await PembayaranOnline.destroy({ where: { penjualan_online_id: existing.id }, transaction: tDelete });
-          await SuratJalanOnline.destroy({ where: { penjualan_online_id: existing.id }, transaction: tDelete });
-          await InvoiceOnline.destroy({ where: { penjualan_online_id: existing.id }, transaction: tDelete });
-          await PenjualanOnlineItem.destroy({ where: { penjualan_online_id: existing.id }, transaction: tDelete });
-          await PenjualanOnline.destroy({ where: { id: existing.id }, transaction: tDelete });
-          await tDelete.commit();
-        } catch (err) {
-          await tDelete.rollback().catch(() => {});
-          throw err;
+        if (existing.channel !== 'WEBSITE') throw fail('Nomor order sudah digunakan input manual; transaksi dipertahankan', 409);
+        if (existing.status === 'DIBATALKAN') throw fail('Order sudah dibatalkan; gunakan nomor order baru', 409);
+        if (isPaid) {
+          const savedItems = await PenjualanOnlineItem.findAll({ where: { penjualan_online_id: existing.id }, transaction });
+          const savedTotal = money(savedItems.reduce((sum, row) => sum + Number(row.subtotal || 0), 0) + Number(existing.ongkir || 0) + Number(existing.biaya_lain || 0) - Number(existing.diskon_order || 0));
+          if (savedTotal !== amounts.gross) throw fail('Nominal callback berbeda dari order tersimpan. Rekonsiliasi order terlebih dahulu.', 409);
+          const [payment, created] = await PembayaranOnline.findOrCreate({ where: { penjualan_online_id: existing.id }, defaults: {
+            metode: existing.metode_pembayaran, jumlah: amounts.gross, tanggal: paidDate,
+            catatan: 'Pembayaran website Ilena / Midtrans', created_by: existing.created_by,
+          }, transaction });
+          if (!created && Number(payment.jumlah) !== amounts.gross) throw fail('Pembayaran tersimpan berbeda dari callback', 409);
+          if (created && Number(existing.kurangi_stok) !== 1) await adjustStok(savedItems.map(row => ({ ...row.toJSON(), _matched: true })), isTest, 'deduct', transaction);
+          await existing.update({ kurangi_stok: 1, catatan: systemNote(orderId, rawStatus) }, { transaction });
+          return { id: existing.id, orderId, action: created ? 'updated_to_paid' : 'duplicate_skipped', duplicatePrevented: true, isTest };
         }
-        if (Number(existing.kurangi_stok || 0) === 1) {
-          await adjustStok(existingItems.map((row) => ({ ...row.toJSON(), _matched: true })), isTest, 'restore');
-        }
-        emitDataUpdated('penjualan-online-list', { updatedBy: existing.created_by, source: 'ilena-web-order-cancel', orderId });
-        return res.json({
-          success: true,
-          message: 'Order website dibatalkan dan dibersihkan dari sistem',
-          data: { id: existing.id, orderId, action: 'deleted', duplicatePrevented: true, isTest, websiteStatus: normalizedWebsiteStatus },
-        });
+        return { id: existing.id, orderId, action: 'duplicate_skipped', duplicatePrevented: true, isTest };
       }
-
-      const alreadyPaid = String(existing.catatan || '').includes('PEMBAYARAN_BERHASIL');
-      let action = 'duplicate_skipped';
-      if (isPaidOrder && !alreadyPaid) {
-        await existing.update({
-          kurangi_stok: 1,
-          catatan: systemNote(orderId, websiteStatus),
-        });
-        const existingItems = await PenjualanOnlineItem.findAll({ where: { penjualan_online_id: existing.id } });
-        await PembayaranOnline.findOrCreate({
-          where: { penjualan_online_id: existing.id },
-          defaults: {
-            metode: existing.metode_pembayaran,
-            jumlah: Math.max(0, grossAmount),
-            tanggal: existing.tanggal,
-            catatan: 'Pembayaran otomatis dari website Ilena / Midtrans',
-            created_by: existing.created_by,
-          },
-        });
-        await adjustStok(existingItems.map((row) => ({ ...row.toJSON(), _matched: true })), isTest);
-        emitDataUpdated('penjualan-online-list', { updatedBy: existing.created_by, source: 'ilena-web-order-paid', orderId });
-        action = 'updated_to_paid';
+      if (cancelled) return { orderId, action: 'cancelled_skipped', isTest };
+      const itemRows = await resolveItemRows(items, isTest);
+      const createdBy = Number(process.env.WEBSITE_ORDER_USER_ID || 1);
+      const online = await PenjualanOnline.create({
+        id_pesanan: orderId, faktur: clean(payload.faktur).toUpperCase() === 'FAKTUR' ? 'FAKTUR' : 'NON_FAKTUR', channel: 'WEBSITE',
+        nama_pelanggan: clean(payload.nama_pen || payload.nama || payload.customer_name, 'Customer Website'),
+        no_hp: clean(payload.hp_pen || payload.nohp || payload.phone, '-'),
+        metode_pembayaran: clean(payload.payment_type || payload.metode_pembayaran || payload.data_mid?.payment_type, 'MIDTRANS').toUpperCase(),
+        jasa_kirim: clean(payload.jasa_kirim || payload.kurir?.nama || payload.kurir?.courier_name) || null,
+        tanggal: clean(payload.tanggal || payload.data_mid?.transaction_time || new Date().toISOString()).slice(0, 10),
+        alamat_detail: clean(payload.alamat_pen || payload.alamat || payload.shippingAddress, '-'),
+        kode_pos: clean(payload.kode_pos || payload.postal_code) || null,
+        ongkir: amounts.ongkir, biaya_lain: amounts.biaya_lain, diskon_order: amounts.diskon_order,
+        kurangi_stok: isPaid ? 1 : 0, catatan: systemNote(orderId, rawStatus, clean(payload.catatan)),
+        status: 'DIPROSES', is_test: isTest ? 1 : 0, created_by: createdBy,
+      }, { transaction });
+      await PenjualanOnlineItem.bulkCreate(itemRows.map(({ _matched, ...row }) => ({ ...row, penjualan_online_id: online.id })), { transaction });
+      if (isPaid) {
+        await PembayaranOnline.create({ penjualan_online_id: online.id, metode: online.metode_pembayaran,
+          jumlah: amounts.gross, tanggal: paidDate, catatan: 'Pembayaran website Ilena / Midtrans', created_by: createdBy }, { transaction });
+        await adjustStok(itemRows, isTest, 'deduct', transaction);
       }
-      return res.json({
-        success: true,
-        message: 'Order sudah pernah masuk, data ganda dicegah',
-        data: { id: existing.id, orderId, action, duplicatePrevented: true, isTest, websiteStatus: normalizedWebsiteStatus },
-      });
-    }
-
-    if (isCancelledOrder) {
-      return res.json({
-        success: true,
-        message: 'Order website berstatus batal/gagal, tidak dimasukkan ke sistem',
-        data: { orderId, action: 'cancelled_skipped', isTest, websiteStatus: normalizedWebsiteStatus },
-      });
-    }
-
-    const t = await sequelize.transaction();
-    try {
-    const online = await PenjualanOnline.create({
-      id_pesanan: orderId,
-      faktur: clean(payload.faktur || 'NON_FAKTUR').toUpperCase() === 'FAKTUR' ? 'FAKTUR' : 'NON_FAKTUR',
-      channel: 'WEBSITE',
-      nama_pelanggan: clean(payload.nama_pen || payload.nama || payload.customer_name || 'Customer Website'),
-      no_hp: clean(payload.hp_pen || payload.nohp || payload.phone || '-'),
-      metode_pembayaran: clean(payload.payment_type || payload.metode_pembayaran || payload?.data_mid?.payment_type || 'MIDTRANS').toUpperCase(),
-      jasa_kirim: clean(payload.jasa_kirim || payload?.kurir?.nama || payload?.kurir?.courier_name || '') || null,
-      nomor_resi: null,
-      tanggal: clean(payload.tanggal || payload?.data_mid?.transaction_time || new Date().toISOString()).slice(0, 10),
-      alamat_detail: clean(payload.alamat_pen || payload.alamat || payload.shippingAddress || '-'),
-      kode_pos: clean(payload.kode_pos || payload.postal_code || '') || null,
-      ongkir,
-      biaya_lain: 0,
-      diskon_order: 0,
-      kurangi_stok: isPaidOrder ? 1 : 0,
-      catatan: clean(payload.catatan || systemNote(orderId, websiteStatus)),
-      status: 'DIPROSES',
-      is_test: isTest ? 1 : 0,
-      created_by: createdBy,
-    }, { transaction: t });
-
-    const rowsForInsert = itemRows.map(({ _matched, ...row }) => ({ ...row, penjualan_online_id: online.id }));
-    await PenjualanOnlineItem.bulkCreate(rowsForInsert, { transaction: t });
-    if (isPaidOrder) {
-      await PembayaranOnline.create({
-        penjualan_online_id: online.id,
-        metode: online.metode_pembayaran,
-        jumlah: Math.max(0, grossAmount || itemTotal),
-        tanggal: online.tanggal,
-        catatan: 'Pembayaran otomatis dari website Ilena / Midtrans',
-        created_by: createdBy,
-      }, { transaction: t });
-    }
-
-    await t.commit();
-    if (isPaidOrder) await adjustStok(itemRows, isTest);
-    await logAction(createdBy, 'IMPORT_ORDER_WEBSITE_ILENA', `Order ${orderId}, item ${itemRows.length}, test=${isTest ? 1 : 0}`, req.ip);
-    emitDataUpdated('penjualan-online-list', { updatedBy: createdBy, source: 'ilena-web-order', orderId });
-
-    return res.status(201).json({
-      success: true,
-      message: 'Order website Ilena berhasil masuk sistem',
-      data: { id: online.id, orderId, isTest, matchedItemCount: itemRows.filter((row) => row._matched).length },
+      return { id: online.id, orderId, isTest, action: 'created', matchedItemCount: itemRows.filter(row => row._matched).length };
     });
-    } catch (err) {
-      await t.rollback().catch(() => {});
-      return res.status(500).json({ success: false, message: 'Server error', error: err.message });
-    }
-  } catch (err) {
-    return res.status(500).json({ success: false, message: 'Server error', error: err.message });
-  } finally {
-    await releaseOrderLock(lockName);
+    emitDataUpdated('penjualan-online-list', { source: 'ilena-web-order', orderId });
+    return res.status(result.action === 'created' ? 201 : 200).json({ success: true, message: 'Order diproses tanpa duplikasi', data: result });
+  } catch (error) {
+    return res.status(error.status || 500).json({ success: false, message: error.status ? error.message : 'Server error', error: error.message });
   }
 });
 
 router.delete('/ilena-web-order/:orderId', checkToken, async (req, res) => {
-  const orderId = clean(req.params.orderId || '');
-  const email = clean(req.query.email || req.body?.email || '').toLowerCase();
-  const isTest = req.query.is_test === '1' || req.body?.is_test === true || TEST_EMAILS.includes(email);
-  if (!orderId) return res.status(400).json({ success: false, message: 'orderId wajib diisi' });
-
-  const online = await PenjualanOnline.findOne({ where: { id_pesanan: orderId, is_test: isTest ? 1 : 0 } });
-  if (!online) {
-    return res.json({ success: true, message: 'Order tidak ada di sistem, tidak perlu dihapus', data: { orderId, deleted: false } });
-  }
-
-  const t = await sequelize.transaction();
   try {
-    const items = await PenjualanOnlineItem.findAll({ where: { penjualan_online_id: online.id }, transaction: t });
-    await ReturOnline.destroy({ where: { penjualan_online_id: online.id }, transaction: t });
-    await PembayaranOnline.destroy({ where: { penjualan_online_id: online.id }, transaction: t });
-    await SuratJalanOnline.destroy({ where: { penjualan_online_id: online.id }, transaction: t });
-    await InvoiceOnline.destroy({ where: { penjualan_online_id: online.id }, transaction: t });
-    await PenjualanOnlineItem.destroy({ where: { penjualan_online_id: online.id }, transaction: t });
-    await PenjualanOnline.destroy({ where: { id: online.id }, transaction: t });
-    await t.commit();
-
-    if (Number(online.kurangi_stok || 0) === 1) {
-      await adjustStok(items.map((row) => ({ ...row.toJSON(), _matched: true })), isTest, 'restore');
-    }
-    await logAction(online.created_by || Number(process.env.WEBSITE_ORDER_USER_ID || 1), 'HAPUS_ORDER_WEBSITE_ILENA', `Order ${orderId} dibatalkan/gagal di website`, req.ip);
-    emitDataUpdated('penjualan-online-list', { updatedBy: online.created_by, source: 'ilena-web-order-delete', orderId });
-    return res.json({ success: true, message: 'Order website Ilena dihapus dari sistem', data: { orderId, deleted: true } });
-  } catch (err) {
-    await t.rollback().catch(() => {});
-    return res.status(500).json({ success: false, message: 'Server error', error: err.message });
+    const orderId = clean(req.params.orderId);
+    const email = clean(req.query.email || req.body?.email).toLowerCase();
+    const isTest = req.query.is_test === '1' || req.body?.is_test === true || TEST_EMAILS.includes(email);
+    if (!orderId) throw fail('orderId wajib diisi', 400);
+    const result = await withOrderLock(orderId, isTest, async transaction => {
+      const online = await PenjualanOnline.findOne({ where: { id_pesanan: orderId, is_test: isTest ? 1 : 0 }, transaction, lock: transaction.LOCK.UPDATE });
+      if (online) await cancelWebsiteOrder(online, transaction);
+      return { orderId, deleted: false, action: online ? 'cancelled_preserved' : 'not_found' };
+    });
+    emitDataUpdated('penjualan-online-list', { source: 'ilena-web-order-cancel', orderId });
+    return res.json({ success: true, message: 'Riwayat order dipertahankan', data: result });
+  } catch (error) {
+    return res.status(error.status || 500).json({ success: false, message: error.message });
   }
 });
 

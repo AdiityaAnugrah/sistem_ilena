@@ -556,6 +556,10 @@ router.delete('/proforma/:id/sub-invoice', authenticate, requireDev, async (req,
     if (!proforma) { await t.rollback(); return res.status(404).json({ message: 'Proforma tidak ditemukan' }); }
     if (!proforma.nomor_sub_invoice) { await t.rollback(); return res.status(400).json({ message: 'Sub invoice belum dibuat' }); }
 
+    if (Number(proforma.penjualan?.is_test) !== 1) {
+      await t.rollback();
+      return res.status(409).json({ message: 'Sub-Invoice terbit dipertahankan. Gunakan koreksi dokumen, bukan hapus atau penomoran ulang.' });
+    }
     const nomor = proforma.nomor_sub_invoice;
     const m = nomor.match(/^((?:TEST-)?(?:NF)?)(\d+)(.*)$/);
     if (!m) { await t.rollback(); return res.status(400).json({ message: 'Format nomor tidak dikenali' }); }

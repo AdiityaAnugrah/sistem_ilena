@@ -606,7 +606,7 @@ const generateHTMLSuratJalan = (sj) => {
   const itemRows = items.map((item, index) => {
     const baseId = item.barang?.id || item.barang_id;
     const kode = item.varian_id ? `${baseId}${item.varian_id}` : baseId;
-    const namaDasar = (item.barang?.nama || '-').toUpperCase();
+    const namaDasar = (item.nama_barang || item.barang?.nama || '-').toUpperCase();
     const diskon = item.diskon || 0;
     const warnaHtml = item.varian_nama?.trim()
       ? `<span style="font-size:10px; color:var(--muted); font-style:italic;">(${item.varian_nama.trim().toUpperCase()})</span>`
@@ -952,8 +952,8 @@ const generateHTMLSuratPengantar = (sp) => {
 
   const itemRows = items.map((item, index) => {
     const baseId = item.barang?.id || item.barang_id;
-    const kode = item.varian_id ? `${baseId}${item.varian_id}` : baseId;
-    const namaDasar = (item.barang?.nama || '-').toUpperCase();
+    const kode = item.kode_barang || (item.nama_barang ? '' : item.varian_id ? `${baseId}${item.varian_id}` : baseId);
+    const namaDasar = (item.nama_barang || item.barang?.nama || '-').toUpperCase();
     const warnaHtml = item.varian_nama?.trim()
       ? `<span style="font-size:10px; color:var(--muted); font-style:italic;">(${item.varian_nama.trim().toUpperCase()})</span>`
       : '';
@@ -1329,8 +1329,8 @@ const generateHTMLInvoice = (inv) => {
 
   const itemRows = items.map((item, index) => {
     const baseId = item.barang?.id || item.barang_id;
-    const kode = item.varian_id ? `${baseId}${item.varian_id}` : baseId;
-    const namaDasar = (item.barang?.nama || '-').toUpperCase();
+    const kode = item.kode_barang || (item.nama_barang ? '' : item.varian_id ? `${baseId}${item.varian_id}` : baseId);
+    const namaDasar = (item.nama_barang || item.barang?.nama || '-').toUpperCase();
     const diskon = item.diskon || 0;
     const warnaHtml = item.varian_nama?.trim()
       ? `<span style="font-size:10.5px; color:#6b7280; font-style:italic;">(${item.varian_nama.trim().toUpperCase()})</span>`

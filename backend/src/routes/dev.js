@@ -1,3 +1,5 @@
+const { assertUnposted } = require('../utils/postedFinance');
+const financeModels = require('../models');
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { Op } = require('sequelize');
@@ -38,6 +40,7 @@ function counterByPrefix(prefix, fakturTipe, nonFakturTipe) {
 // Groups deleted nomors by prefix+suffix so multi-month penjualan are handled correctly.
 // counterTipeFn: (prefix) => DocumentCounter.tipe string
 async function renumberType({ tables, deletedNomors, counterTipeFn, t }) {
+  deletedNomors = deletedNomors.filter(n => String(n).startsWith('TEST-'));
   if (!deletedNomors.length) return;
 
   const groups = {};
@@ -83,6 +86,7 @@ async function renumberType({ tables, deletedNomors, counterTipeFn, t }) {
 // Renumber SuratPengantar + cascade-update SuratPengantarSub nomors.
 // SP sub format: {seq}/B{nn}/{rest} — when seq changes, subs must change too.
 async function renumberSP({ deletedNomors, t }) {
+  deletedNomors = deletedNomors.filter(n => String(n).startsWith('TEST-'));
   if (!deletedNomors.length) return;
 
   const groups = {};
@@ -280,12 +284,13 @@ router.delete('/reset-test-data', authenticate, requireDev, async (req, res) => 
     });
   } catch (err) {
     await t.rollback();
-    return res.status(500).json({ message: 'Gagal menghapus data', error: err.message });
+    return res.status(err.status || 500).json({ message: 'Gagal menghapus data', error: err.message });
   }
 });
 
 // ── Helper: hapus satu penjualan offline beserta semua dokumennya ─────────────
 async function deleteOffline(id, t) {
+  await assertUnposted(financeModels, 'offline', id, t);
   const penjualan = await PenjualanOffline.findByPk(id, {
     include: [{ model: PenjualanOfflineItem, as: 'items' }],
     transaction: t,
@@ -327,6 +332,7 @@ async function deleteOffline(id, t) {
 
 // ── Helper: hapus satu penjualan interior beserta semua dokumennya ────────────
 async function deleteInterior(id, t) {
+  await assertUnposted(financeModels, 'interior', id, t);
   const sjIntIds = (await SuratJalanInterior.findAll({ where: { penjualan_interior_id: id }, attributes: ['id'], transaction: t })).map(r => r.id);
   const spIntIds = (await SuratPengantarInterior.findAll({ where: { penjualan_interior_id: id }, attributes: ['id'], transaction: t })).map(r => r.id);
   if (spIntIds.length > 0) {
@@ -384,6 +390,7 @@ async function restoreOnlineStockForDelete(penjualan, items, returs, t) {
 
 // ── Helper: hapus satu penjualan online beserta semua dokumennya ─────────────
 async function deleteOnline(id, t) {
+  await assertUnposted(financeModels, 'online', id, t);
   const penjualan = await PenjualanOnline.findByPk(id, { transaction: t });
   if (!penjualan) return;
   const items = await PenjualanOnlineItem.findAll({ where: { penjualan_online_id: id }, transaction: t });
@@ -417,20 +424,14 @@ router.delete('/penjualan-produksi', authenticate, requireDev, async (req, res) 
     for (const id of interiorIds) await deleteInterior(id, t);
     for (const id of onlineIds) await deleteOnline(id, t);
 
-    // Reset semua counter dokumen (bukan test) ke 0
-    await DocumentCounter.update({ last_number: 0 }, {
-      where: sequelize.literal("tipe NOT LIKE 'TEST_%'"),
-      transaction: t,
-    });
-
     await t.commit();
     await logAction(req.user.id, 'DEV_HAPUS_PRODUKSI',
-      `HAPUS SEMUA: ${offlineIds.length} offline + ${interiorIds.length} interior + ${onlineIds.length} online, counter direset`, req.ip);
+      `Hapus draft: ${offlineIds.length} offline + ${interiorIds.length} interior + ${onlineIds.length} online; counter dipertahankan`, req.ip);
 
     return res.json({ message: 'Semua data produksi berhasil dihapus', deleted: { offline: offlineIds.length, interior: interiorIds.length, online: onlineIds.length } });
   } catch (err) {
     await t.rollback();
-    return res.status(500).json({ message: 'Gagal menghapus data', error: err.message });
+    return res.status(err.status || 500).json({ message: 'Gagal menghapus data', error: err.message });
   }
 });
 
@@ -447,6 +448,7 @@ router.delete('/penjualan/:sumber/:id', authenticate, requireDev, async (req, re
 
   const t = await sequelize.transaction();
   try {
+    await assertUnposted(financeModels, sumber, id, t);
     if (sumber === 'offline') {
       const penjualan = await PenjualanOffline.findByPk(id, { transaction: t });
       if (!penjualan) { await t.rollback(); return res.status(404).json({ message: 'Penjualan tidak ditemukan' }); }
@@ -555,7 +557,7 @@ router.delete('/penjualan/:sumber/:id', authenticate, requireDev, async (req, re
     return res.json({ message: `Penjualan ${sumber} #${id} berhasil dihapus, nomor dokumen disesuaikan` });
   } catch (err) {
     await t.rollback();
-    return res.status(500).json({ message: 'Gagal menghapus data', error: err.message });
+    return res.status(err.status || 500).json({ message: 'Gagal menghapus data', error: err.message });
   }
 });
 
@@ -565,6 +567,7 @@ router.delete('/dokumen/sj-interior/:id', authenticate, requireDev, async (req, 
   try {
     const sj = await SuratJalanInterior.findByPk(req.params.id, { transaction: t });
     if (!sj) { await t.rollback(); return res.status(404).json({ message: 'Surat Jalan tidak ditemukan' }); }
+    await assertUnposted(financeModels, 'interior', sj.penjualan_interior_id, t);
 
     const sjNomor = sj.nomor_surat;
     const sjId = sj.id;
@@ -644,7 +647,7 @@ router.delete('/dokumen/sj-interior/:id', authenticate, requireDev, async (req, 
     return res.json({ message: `Surat Jalan ${sjNomor} berhasil dihapus` });
   } catch (err) {
     await t.rollback();
-    return res.status(500).json({ message: 'Gagal menghapus', error: err.message });
+    return res.status(err.status || 500).json({ message: 'Gagal menghapus', error: err.message });
   }
 });
 
@@ -654,6 +657,7 @@ router.delete('/dokumen/proforma/:id', authenticate, requireDev, async (req, res
   try {
     const proforma = await ProformaInvoice.findByPk(req.params.id, { transaction: t });
     if (!proforma) { await t.rollback(); return res.status(404).json({ message: 'Proforma tidak ditemukan' }); }
+    await assertUnposted(financeModels, 'interior', proforma.penjualan_interior_id, t);
 
     const proformaNomor = proforma.nomor_proforma;
     const subInvNomor = proforma.nomor_sub_invoice;
@@ -681,7 +685,7 @@ router.delete('/dokumen/proforma/:id', authenticate, requireDev, async (req, res
     return res.json({ message: `Proforma ${proformaNomor} berhasil dihapus` });
   } catch (err) {
     await t.rollback();
-    return res.status(500).json({ message: 'Gagal menghapus', error: err.message });
+    return res.status(err.status || 500).json({ message: 'Gagal menghapus', error: err.message });
   }
 });
 
@@ -710,7 +714,7 @@ router.delete('/dokumen/sp-interior/:id', authenticate, requireDev, async (req, 
     return res.json({ message: `Surat Pengantar ${spNomor} berhasil dihapus` });
   } catch (err) {
     await t.rollback();
-    return res.status(500).json({ message: 'Gagal menghapus', error: err.message });
+    return res.status(err.status || 500).json({ message: 'Gagal menghapus', error: err.message });
   }
 });
 
@@ -720,6 +724,7 @@ router.delete('/dokumen/invoice-interior/:id', authenticate, requireDev, async (
   try {
     const inv = await InvoiceInterior.findByPk(req.params.id, { transaction: t });
     if (!inv) { await t.rollback(); return res.status(404).json({ message: 'Invoice tidak ditemukan' }); }
+    await assertUnposted(financeModels, 'interior', inv.penjualan_interior_id, t);
 
     const invNomor = inv.nomor_invoice;
     await inv.destroy({ transaction: t });
@@ -737,7 +742,7 @@ router.delete('/dokumen/invoice-interior/:id', authenticate, requireDev, async (
     return res.json({ message: `Invoice ${invNomor} berhasil dihapus` });
   } catch (err) {
     await t.rollback();
-    return res.status(500).json({ message: 'Gagal menghapus', error: err.message });
+    return res.status(err.status || 500).json({ message: 'Gagal menghapus', error: err.message });
   }
 });
 
@@ -789,7 +794,7 @@ router.post('/fix/recalculate-sudah-kirim', authenticate, requireDev, async (req
     return res.json({ message: `Selesai. ${fixed} item diperbaiki dari ${items.length} total.`, fixed, total: items.length });
   } catch (err) {
     await t.rollback();
-    return res.status(500).json({ message: 'Gagal recalculate', error: err.message });
+    return res.status(err.status || 500).json({ message: 'Gagal recalculate', error: err.message });
   }
 });
 

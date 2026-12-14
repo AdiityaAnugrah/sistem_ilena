@@ -1,4 +1,5 @@
 const express = require('express');
+const { lockedSale, fail } = require('../utils/documentGuards');
 const { randomUUID } = require('crypto');
 const { Op } = require('sequelize');
 const {
@@ -222,7 +223,7 @@ router.post('/', authenticate, async (req, res) => {
       await t.rollback();
       return res.status(400).json({ message: stockError });
     }
-    const exists = await PenjualanOnline.findOne({ where: { id_pesanan, is_test }, transaction: t });
+    const exists = await PenjualanOnline.findOne({ where: { id_pesanan: String(id_pesanan).trim(), is_test }, transaction: t });
     if (exists) {
       await t.rollback();
       return res.status(400).json({ message: 'ID Pesanan sudah digunakan' });
@@ -319,7 +320,7 @@ router.get('/', authenticate, async (req, res) => {
       PenjualanOnline.findAll({ where }),
       PenjualanOnline.findAll({
         where,
-        order: [['created_at', 'DESC']],
+        order: [['created_at', 'DESC'], ['id', 'DESC']],
         limit: limitInt,
         offset,
       }),
@@ -444,31 +445,18 @@ router.post('/:id/surat-jalan', authenticate, async (req, res) => {
 router.post('/:id/invoice', authenticate, async (req, res) => {
   try {
     const { tanggal, jatuh_tempo } = resolveInvoiceDates(req.body);
-    const online = await PenjualanOnline.findByPk(req.params.id);
-    if (!online) return res.status(404).json({ message: 'Data tidak ditemukan' });
-    if (['DIBATALKAN', 'RETUR'].includes(online.status)) {
-      return res.status(400).json({ message: `Invoice tidak dapat dibuat saat status ${online.status}` });
-    }
-    const existing = await InvoiceOnline.findOne({ where: { penjualan_online_id: online.id } });
-    if (existing) {
-      return res.status(400).json({ message: 'Invoice untuk pesanan ini sudah dibuat' });
-    }
-
-    const nomor_invoice = await generateNomorInvoiceOnline(online.faktur, tanggal, online.is_test === 1);
-
-    const inv = await InvoiceOnline.create({
-      penjualan_online_id: online.id,
-      nomor_invoice,
-      tanggal,
-      jatuh_tempo,
-      catatan: req.body.catatan || null,
-      created_by: req.user.id,
+    const inv = await lockedSale(sequelize, PenjualanOnline, req.params.id, async (online, transaction) => {
+      if (['DIBATALKAN', 'RETUR'].includes(online.status)) throw fail('Invoice tidak dapat dibuat pada status ini', 400);
+      if (await InvoiceOnline.findOne({ where: { penjualan_online_id: online.id }, transaction })) throw fail('Invoice untuk pesanan ini sudah dibuat', 409);
+      const nomor_invoice = await generateNomorInvoiceOnline(online.faktur, tanggal, online.is_test === 1, transaction);
+      return InvoiceOnline.create({ penjualan_online_id: online.id, nomor_invoice, tanggal, jatuh_tempo,
+        catatan: req.body.catatan || null, created_by: req.user.id }, { transaction });
     });
-    await logAction(req.user.id, 'BUAT_INVOICE_ONLINE', `Nomor: ${nomor_invoice}`, req.ip);
-    emitDataUpdated(`penjualan-online:${online.id}`, { updatedBy: req.user.id });
-    return res.status(201).json({ id: inv.id, nomor_invoice, message: 'Invoice Online berhasil dibuat' });
+    await logAction(req.user.id, 'BUAT_INVOICE_ONLINE', 'Nomor: ' + inv.nomor_invoice, req.ip);
+    emitDataUpdated('penjualan-online:' + req.params.id, { updatedBy: req.user.id });
+    return res.status(201).json({ id: inv.id, nomor_invoice: inv.nomor_invoice, message: 'Invoice Online berhasil dibuat' });
   } catch (err) {
-    return res.status(err.status || 500).json({ message: err.status === 400 ? err.message : 'Server error', error: err.message });
+    return res.status(err.status || 500).json({ message: err.status ? err.message : 'Server error', error: err.message });
   }
 });
 
@@ -508,6 +496,18 @@ router.patch('/:id/status', authenticate, async (req, res) => {
     }
 
     const updates = { status };
+    if (status === 'DIBATALKAN') {
+      await lockedSale(sequelize, PenjualanOnline, online.id, async (sale, transaction) => {
+        if (sale.status !== 'DIPROSES') throw fail('Status order sudah berubah; muat ulang data', 409);
+        const where = { penjualan_online_id: sale.id };
+        for (const Model of [InvoiceOnline, PembayaranOnline, ReturOnline, SuratJalanOnline]) {
+          if (await Model.findOne({ where, transaction })) throw fail('Order memiliki transaksi/dokumen. Gunakan retur/refund; riwayat tetap dipertahankan.', 409);
+        }
+        await sale.update({ status }, { transaction });
+      });
+      emitDataUpdated('penjualan-online-list', { updatedBy: req.user.id });
+      return res.json({ message: 'Order dibatalkan; riwayat dipertahankan', status });
+    }
     if (status === 'DIKIRIM') {
       const invoicePrinted = await InvoiceOnline.findOne({ where: { penjualan_online_id: online.id, printed_at: { [Op.ne]: null } } });
       if (!invoicePrinted) return res.status(400).json({ message: 'Invoice wajib dicetak sebelum pesanan dikirim' });
@@ -541,7 +541,7 @@ router.patch('/:id/status', authenticate, async (req, res) => {
     emitDataUpdated('penjualan-online-list', { updatedBy: req.user.id });
     return res.json({ message: 'Status berhasil diperbarui', status });
   } catch (err) {
-    return res.status(500).json({ message: 'Server error', error: err.message });
+    return res.status(err.status || 500).json({ message: 'Server error', error: err.message });
   }
 });
 
@@ -568,6 +568,10 @@ router.patch('/:id/resi', authenticate, async (req, res) => {
 router.post('/:id/retur', authenticate, async (req, res) => {
   const t = await sequelize.transaction();
   try {
+    if (!Array.isArray(req.body.items) || new Set(req.body.items.map(row => Number(row.penjualan_online_item_id))).size !== req.body.items.length) {
+      await t.rollback();
+      return res.status(400).json({ message: 'Pilih item retur yang unik' });
+    }
     const online = await PenjualanOnline.findByPk(req.params.id, {
       include: [{ model: PenjualanOnlineItem, as: 'items' }, { model: ReturOnline, as: 'returs' }],
       transaction: t,
@@ -604,6 +608,11 @@ router.post('/:id/retur', authenticate, async (req, res) => {
       return res.status(400).json({ message: 'Surat Jalan pengiriman awal wajib dipilih' });
     }
     const refund = returTipe === 'PENGEMBALIAN_DANA' ? Number(jumlah_refund) : 0;
+    const sumberRefund = String(req.body.sumber_refund || 'GATEWAY').toUpperCase();
+    if (!['GATEWAY', 'BANK', 'TUNAI'].includes(sumberRefund)) {
+      await t.rollback();
+      return res.status(400).json({ message: 'Sumber dana refund tidak valid' });
+    }
     if (returTipe === 'PENGEMBALIAN_DANA' && (!Number.isFinite(refund) || refund <= 0)) {
       await t.rollback();
       return res.status(400).json({ message: 'Nominal pengembalian dana wajib diisi dan harus lebih dari nol' });
@@ -646,6 +655,7 @@ router.post('/:id/retur', authenticate, async (req, res) => {
         retur_group_id: returGroupId,
         tipe: returTipe,
         jumlah_refund: rowIndex === 0 ? money(refund) : 0,
+        sumber_refund: sumberRefund,
         surat_jalan_awal_id: sjAwal.id,
         tanggal: tanggal || new Date().toISOString().split('T')[0],
         catatan: catatan || null,

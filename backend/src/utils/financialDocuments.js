@@ -19,4 +19,15 @@ function selectFirstBySale(rows = [], foreignKey, to) {
   return [...first.values()];
 }
 
-module.exports = { selectLatestBySale, selectFirstBySale };
+function uniqueRecords(rows = []) {
+  const seen = new Set();
+  return rows.filter(row => {
+    if (row.id == null) return true;
+    const key = String(row.id);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+module.exports = { selectLatestBySale, selectFirstBySale, uniqueRecords };

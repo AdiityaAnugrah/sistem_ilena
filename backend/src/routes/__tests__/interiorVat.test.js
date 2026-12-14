@@ -28,7 +28,7 @@ test('full payment accepts the invoice amount without a 1-rupiah overpayment err
   const fixture = invoiceFixture(root, 'penjualanInterior');
   fixture.models.PenjualanInterior.findByPk = async () => sale;
   fixture.models.PenjualanInteriorItem.findAll = async () => [item];
-  fixture.models.sequelize.transaction = async () => ({ commit: async () => {}, rollback: async () => {} });
+  fixture.models.sequelize.transaction = async () => ({ LOCK: { UPDATE: 'UPDATE' }, commit: async () => {}, rollback: async () => {} });
   const result = await fixture.call('post', '/:id/pembayaran', { tipe: 'PELUNASAN_PENUH', jumlah: 33318 });
   expect(result.status).toBe(201);
 });

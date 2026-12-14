@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import api from '@/lib/api';
 import DateInput from '@/components/ui/DateInput';
@@ -447,6 +447,8 @@ export default function PenjualanOfflineDetail() {
   const [bayarJumlah, setBayarJumlah] = useState('');
   const [bayarTanggal, setBayarTanggal] = useState(new Date().toISOString().split('T')[0]);
   const [bayarCatatan, setBayarCatatan] = useState('');
+  const paymentRequest = useRef({ signature: '', key: '' });
+  const paymentPending = useRef(false);
   const [bayarBukti, setBayarBukti] = useState<File | null>(null);
   const [bayarLoading, setBayarLoading] = useState(false);
 
@@ -825,6 +827,7 @@ export default function PenjualanOfflineDetail() {
   };
 
   const submitPembayaran = async () => {
+    if (paymentPending.current) return;
     if (!bayarJumlah || Number(bayarJumlah) <= 0) {
       toast.error('Jumlah pembayaran wajib lebih dari 0');
       return;
@@ -838,9 +841,13 @@ export default function PenjualanOfflineDetail() {
       if (!lanjut) return;
     }
 
+    paymentPending.current = true;
     setBayarLoading(true);
     try {
+      const signature = JSON.stringify([id, bayarMetode, bayarJumlah, bayarTanggal, bayarCatatan]);
+      if (paymentRequest.current.signature !== signature) paymentRequest.current = { signature, key: crypto.randomUUID() };
       const formData = new FormData();
+      formData.append('request_key', paymentRequest.current.key);
       formData.append('metode', bayarMetode);
       formData.append('jumlah', bayarJumlah);
       formData.append('tanggal', bayarTanggal);
@@ -850,13 +857,14 @@ export default function PenjualanOfflineDetail() {
       await api.post(`/penjualan-offline/${id}/pembayaran`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
+      paymentRequest.current = { signature: '', key: '' };
       toast.success('Pembayaran berhasil dicatat');
       setBayarModal(false);
       setBayarBukti(null);
       fetchData();
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Gagal mencatat pembayaran');
-    } finally {
+    } finally { paymentPending.current = false;
       setBayarLoading(false);
     }
   };

@@ -111,7 +111,7 @@ test('shipment and full-settlement Sub-Invoice do not double journal revenue', a
 
 test('Offline reissued invoices count once in journal, with historical cutoff', async () => {
   const m = models(); const p = sale();
-  m.Invoice.findAll = async () => [1, 2].map(id => ({ id, penjualan_offline_id: 1, tanggal: `2026-0${id}-10`, nomor_invoice: `INV-${id}`, penjualan: p }));
+  m.Invoice.findAll = async options => options.include[0].where.sumber === 'LUNAREA' ? [] : [1, 2].map(id => ({ id, penjualan_offline_id: 1, tanggal: `2026-0${id}-10`, nomor_invoice: `INV-${id}`, penjualan: p }));
   const router = route('transaksi', m);
   expect((await invoke(router, '/')).summary.totalInvoice).toBe(100000);
   expect((await invoke(router, '/', { to: '2026-01-31' })).summary.totalInvoice).toBe(100000);
