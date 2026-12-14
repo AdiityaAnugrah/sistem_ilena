@@ -1378,7 +1378,9 @@ const generateHTMLInvoice = (inv) => {
 
   const bankFaktur = "BCA 8715898787 a.n. CATUR BHAKTI MANDIRI";
   const bankNonFaktur = "BCA 8715883488 a.n. EL LIE PURNAMA";
-  const rekeningHtml = (penjualan.faktur === 'FAKTUR') ? bankFaktur : bankNonFaktur;
+  const rekeningHtml = penjualan.sumber === 'LUNAREA' && penjualan.faktur === 'FAKTUR'
+    ? 'Bank BRI · 003401001574304 · a.n. CV Catur Bhakti Mandiri'
+    : (penjualan.faktur === 'FAKTUR') ? bankFaktur : bankNonFaktur;
 
   // Lunas Watermark (If Status is COMPLETED or paid)
   // We don't have exact status here, but if needed, we can show it.

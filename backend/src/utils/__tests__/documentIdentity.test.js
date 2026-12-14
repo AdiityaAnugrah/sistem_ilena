@@ -26,6 +26,19 @@ test('only exact company segments change; stored data and unknown status remain 
   expect(isNonFaktur({ pakai_ppn: 0 })).toBe(false);
 });
 
+test.each(['FAKTUR', 'NON_FAKTUR'])('Lunarea invoice keeps the correct transfer account for %s', faktur => {
+  const html = generateHTMLInvoice({ ...data(faktur), penjualan: { ...sale(faktur), sumber: 'LUNAREA' } });
+  if (faktur === 'FAKTUR') {
+    expect(html).toContain('Bank BRI');
+    expect(html).toContain('003401001574304');
+    expect(html).toContain('CV Catur Bhakti Mandiri');
+    expect(html).not.toContain('BCA 8715898787');
+  } else {
+    expect(html).toContain('BCA 8715883488 a.n. EL LIE PURNAMA');
+    expect(html).not.toContain('003401001574304');
+  }
+});
+
 describe.each([generateHTMLInvoice, generateHTMLProforma, generateHTMLSubInvoice])('%p identity rendering', render => {
   test('NF has neutral header and number, no tax identity; customer and amount survive', () => {
     const html = render(data('NON_FAKTUR'));
