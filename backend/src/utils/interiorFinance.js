@@ -24,7 +24,7 @@ function createInteriorFinance({ SuratJalanInterior, SuratJalanInteriorItem, Pen
         include: [{ model: SuratJalanInteriorItem, as: 'items', include: [{ model: PenjualanInteriorItem, as: 'item' }] }] });
       for (const row of rows) shipments.set(Number(row.id), row);
     }
-    const amounts = new Map(), cumulative = new Map(), allocated = new Map(), claimed = new Map();
+    const amounts = new Map(), cumulative = new Map(), allocated = new Map(), claimed = new Map(), testBilledQty = new Map();
     const ordered = [...context.entries()].sort((a, b) => Number(a[1].id || 0) - Number(b[1].id || 0));
     for (const [key, inv] of ordered) {
       const saleId = Number(inv.penjualan_interior_id || inv.penjualan?.id), references = shipmentIds(inv);
@@ -34,8 +34,19 @@ function createInteriorFinance({ SuratJalanInterior, SuratJalanInteriorItem, Pen
         if (claimed.has(claim)) throw fail('Surat Jalan dipakai pada lebih dari satu invoice. Periksa dokumen.', 422);
         claimed.set(claim, true);
       }
-      const goods = references.length ? references.flatMap(id => shipments.get(id).items).reduce((sum, row) => {
-        const value = interiorItemAmounts(row.item, inv.penjualan, row.qty_kirim);
+      const isTestSale = Number(inv.penjualan?.is_test) === 1;
+      const shippedItems = references.length ? references.flatMap(id => shipments.get(id).items) : [];
+      const goods = shippedItems.length ? shippedItems.reduce((sum, row) => {
+        let quantity = Number(row.qty_kirim || 0);
+        if (isTestSale) {
+          const itemId = Number(row.item?.id);
+          const key = `${saleId}:${itemId}`;
+          const billed = testBilledQty.get(key) || 0;
+          const ordered = Math.max(0, Number(row.item?.qty || 0));
+          quantity = Math.min(quantity, Math.max(0, ordered - billed));
+          testBilledQty.set(key, billed + quantity);
+        }
+        const value = interiorItemAmounts(row.item, inv.penjualan, quantity);
         return { subtotal: sum.subtotal + value.subtotal, total: sum.total + value.total };
       }, { subtotal: 0, total: 0 }) : interiorGoodsAmounts(inv.penjualan?.items || [], inv.penjualan);
       const goodsBase = Number(goods.subtotal);
@@ -48,7 +59,11 @@ function createInteriorFinance({ SuratJalanInterior, SuratJalanInteriorItem, Pen
       allocated.set(saleId, after);
       amounts.set(key, { subtotal: subtotal + costs.total, ppn: total - subtotal, total: total + costs.total, costs });
     }
-    validateShipmentQuantities(ids.map(id => shipments.get(id)).filter(Boolean));
+    const productionShipments = [...shipments.values()].filter(shipment => {
+      const saleId = Number(shipment.penjualan_interior_id || shipment.items?.[0]?.item?.penjualan_interior_id);
+      return Number(parents.get(saleId)?.is_test) !== 1;
+    });
+    validateShipmentQuantities(productionShipments);
     return inv => inv._ledgerAmount || amounts.get(Number(inv.id) || inv);
   }
 

@@ -42,6 +42,18 @@ test('distinct shipments cannot overbill the same project item', async () => {
   expect(response.status).toBe(422);expect(response.numbers).toBe(0);expect(f.writes).toHaveLength(0);
 });
 
+test('legacy TEST invoices cap combined shipment quantity at the ordered quantity instead of breaking all test reports', async () => {
+  const m = models();
+  const item = { id: 44, penjualan_interior_id: 31, qty: 100, harga_satuan: 10, subtotal: 1000 };
+  const parent = { id: 31, is_test: 1, faktur: 'NON_FAKTUR', pakai_ppn: 0, items: [item] };
+  m.SuratJalanInterior.findAll = async () => [
+    { id: 37, penjualan_interior_id: 31, items: [{ qty_kirim: 50, item }] },
+    { id: 38, penjualan_interior_id: 31, items: [{ qty_kirim: 52, item }] },
+  ];
+  const invoice = { id: 14, penjualan_interior_id: 31, surat_jalan_ids: '[37,38]', penjualan: parent };
+  expect(await createInteriorFinance(m).invoiceInteriorAmount(invoice)).toMatchObject({ subtotal: 1000, total: 1000, ppn: 0 });
+});
+
 test('concurrent Offline issuance cannot create a second full-project invoice', async () => {
   const f=invoiceFixture(root,'penjualanOffline');
   f.models.Invoice.findOne=async()=>f.writes.find(row=>row.model==='Invoice')||null;
