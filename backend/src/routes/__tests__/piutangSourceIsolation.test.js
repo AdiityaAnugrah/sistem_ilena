@@ -38,10 +38,11 @@ describe('isolasi sumber laporan piutang', () => {
     expect(res.body.data).toEqual([]);
     interior.forEach(name => expect(models[name].findAll).not.toHaveBeenCalled());
   });
-  test('tanpa filter sumber tetap membaca kedua sumber', async () => {
+  test('tanpa filter sumber menggabungkan sumber non-Lunarea saja', async () => {
     const res = await request(app).get('/piutang-usaha/rekap');
     expect(res.status).toBe(200);
-    ['Invoice', 'PembayaranOffline', 'ReturOffline'].forEach(name => expect(models[name].findAll).toHaveBeenCalledTimes(2));
+    ['Invoice', 'PembayaranOffline', 'ReturOffline'].forEach(name => expect(models[name].findAll).toHaveBeenCalledTimes(1));
+    expect(models.Invoice.findAll.mock.calls[0][0].include[0].where.sumber).toBe('OFFLINE');
     [...interior, 'InvoiceOnline', 'PembayaranOnline', 'ReturOnline'].forEach(name => expect(models[name].findAll).toHaveBeenCalledTimes(1));
     ['SuratPengantar', 'PenjualanOffline', 'MutasiDisplay'].forEach(name => expect(models[name].findAll).not.toHaveBeenCalled());
     expect(models.ReturSJInterior.findAll).not.toHaveBeenCalled();

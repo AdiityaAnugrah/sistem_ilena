@@ -19,6 +19,35 @@ test('Lunarea invoices are read from shared offline documents but posted to an i
   expect(data.journal[0].lines).toContainEqual({ account_code: '4104', debit: 0, kredit: 125000 });
 });
 
+test('the default finance aggregate excludes Lunarea while an explicit Lunarea report includes only Lunarea', async () => {
+  const m = models(), sourceCalls = [];
+  m.Invoice.findAll = async options => {
+    sourceCalls.push(options.include[0].where.sumber);
+    return [];
+  };
+  await createInvoiceBasis(m).load();
+  expect(sourceCalls).toEqual(['OFFLINE']);
+
+  sourceCalls.length = 0;
+  await createInvoiceBasis(m).load({ source: 'LUNAREA' });
+  expect(sourceCalls).toEqual(['LUNAREA']);
+
+  sourceCalls.length = 0;
+  await createInvoiceBasis(m).load({ includeLunarea: true });
+  expect(sourceCalls).toEqual(['OFFLINE', 'LUNAREA']);
+});
+
+test('Lunarea revenue and returns are registered as named chart accounts', async () => {
+  const m = models();
+  m.ChartOfAccount.findOrCreate = jest.fn(async () => [{}, false]);
+  await respond(route('transaksi', m), '/coa');
+  const seeded = m.ChartOfAccount.findOrCreate.mock.calls.map(([options]) => options.defaults);
+  expect(seeded).toEqual(expect.arrayContaining([
+    expect.objectContaining({ code: '4104', name: 'Penjualan Lunarea' }),
+    expect.objectContaining({ code: '4204', name: 'Retur Penjualan Lunarea' }),
+  ]));
+});
+
 test('Lunarea route keeps TEST users inside test rows and blocks cross-source/production IDs', async () => {
   const m = models(), router = route('penjualanOffline', m);
   const scoped = router.stack.find(layer => layer.route?.path === '/:id').route.stack[0].handle;

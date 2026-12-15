@@ -96,7 +96,7 @@ router.get('/semua', authenticate, async (req, res) => {
       onlineReplacements.push(faktur);
     }
 
-    const invoiceData = await invoiceBasis.load({ source: sumber || '', isTest, to: tanggal_sampai, scope: { faktur } });
+    const invoiceData = await invoiceBasis.load({ source: sumber || '', includeLunarea: !sumber, isTest, to: tanggal_sampai, scope: { faktur } });
     const invoiceRows = invoiceProjects(invoiceData, { from: tanggal_dari, to: tanggal_sampai }).filter(row => {
       const sale = row.sale || {};
       if (status && (row.sumber === 'ONLINE' ? (status === 'COMPLETED' ? sale.status !== 'SELESAI' : status === 'ACTIVE' ? !['DIPROSES', 'DIKIRIM', 'RETUR'].includes(sale.status) : true) : sale.status !== status)) return false;

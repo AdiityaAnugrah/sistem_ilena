@@ -20,13 +20,13 @@ function dateRangeError(from: string, to: string): string {
 }
 
 type Tab = 'rekap' | 'detail';
-type ViewPage = 'all' | 'offline' | 'interior' | 'online' | 'uangMuka';
+type ViewPage = 'all' | 'offline' | 'lunarea' | 'interior' | 'online' | 'uangMuka';
 type FakturFilter = 'ALL' | 'FAKTUR' | 'NON_FAKTUR';
 
 interface RekapRow {
   customer_key: string;
   nama_key?: string;
-  sumber: 'OFFLINE' | 'INTERIOR' | 'ONLINE';
+  sumber: 'OFFLINE' | 'LUNAREA' | 'INTERIOR' | 'ONLINE';
   faktur: 'FAKTUR' | 'NON_FAKTUR';
   nama_customer: string;
   saldo_awal: number;
@@ -112,7 +112,7 @@ function PiutangUsahaContent() {
   const initialTab = params.get('tab');
   const [tab, setTab] = useState<Tab>(initialTab === 'detail' ? 'detail' : 'rekap');
   const initialView = params.get('view') as ViewPage | null;
-  const [viewPage, setViewPage] = useState<ViewPage>(initialView && ['all', 'offline', 'interior', 'online', 'uangMuka'].includes(initialView) ? initialView : 'all');
+  const [viewPage, setViewPage] = useState<ViewPage>(initialView && ['all', 'offline', 'lunarea', 'interior', 'online', 'uangMuka'].includes(initialView) ? initialView : 'all');
   const [fakturFilter, setFakturFilter] = useState<FakturFilter>('ALL');
   const [from, setFrom] = useState(params.get('from') || '');
   const [to, setTo] = useState(params.get('to') || '');
@@ -155,7 +155,7 @@ function PiutangUsahaContent() {
     const name = params.get('customer_name');
     const initialTab = params.get('tab') as Tab | null;
     const view = params.get('view') as ViewPage | null;
-    if (view && ['all', 'offline', 'interior', 'online', 'uangMuka'].includes(view)) {
+    if (view && ['all', 'offline', 'lunarea', 'interior', 'online', 'uangMuka'].includes(view)) {
       if (previousView.current !== view) {
         previousView.current = view;
         setSelectedCustomer(null);
@@ -177,6 +177,7 @@ function PiutangUsahaContent() {
     if (to) p.to = to;
     if (search.trim()) p.search = search.trim();
     if (viewPage === 'offline') p.sumber = 'OFFLINE';
+    else if (viewPage === 'lunarea') p.sumber = 'LUNAREA';
     else if (viewPage === 'interior') p.sumber = 'INTERIOR';
     else if (viewPage === 'online') p.sumber = 'ONLINE';
     if (fakturFilter !== 'ALL') p.faktur = fakturFilter;
@@ -312,7 +313,7 @@ function PiutangUsahaContent() {
           ['No', 'Tanggal', 'Sumber', 'Faktur', 'Customer', 'Keterangan', 'Debit Invoice', 'Kredit', 'Sisa Berjalan'],
           ...exportDetailRows.map((r: DetailRow, i: number) => [i + 1, r.tanggal || '', r.sumber, r.faktur || '', r.customer, r.keterangan, r.debit, r.kredit, r.saldo]),
         ];
-      const csv = '\uFEFF' + rows.map(cols => cols.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+      const csv = '\uFEFF' + rows.map(cols => cols.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -329,15 +330,17 @@ function PiutangUsahaContent() {
   const uangMukaStatus = (status: string) => status === 'HABIS_TERPAKAI' ? 'Habis Terpakai' : status === 'TERPAKAI_SEBAGIAN' ? 'Terpakai Sebagian' : 'Belum Terpakai';
   const fakturLabel = (v?: string) => v === 'FAKTUR' ? 'Faktur' : v === 'NON_FAKTUR' ? 'Non Faktur' : v || '-';
   const filterButton = (active: boolean) => active ? { background: '#FA2F2F', color: '#fff', border: '1px solid #FA2F2F' } : { background: '#fff', color: '#475569', border: '1px solid #e2e8f0' };
-  const currentSourceLabel = viewPage === 'all' ? 'Semua Sumber' : viewPage === 'online' ? 'Penjualan Online' : viewPage === 'offline' ? 'Penjualan Offline' : viewPage === 'interior' ? 'Penjualan Interior' : 'Uang Muka Interior';
-  const currentSourceTone: BadgeTone = viewPage === 'interior' ? 'purple' : viewPage === 'offline' ? 'blue' : viewPage === 'uangMuka' ? 'orange' : 'red';
-  const pageTitle = viewPage === 'all' ? 'Piutang Customer' : viewPage === 'online' ? 'Piutang Online' : viewPage === 'offline'
+  const currentSourceLabel = viewPage === 'all' ? 'Semua kecuali Lunarea' : viewPage === 'online' ? 'Penjualan Online' : viewPage === 'offline' ? 'Penjualan Offline' : viewPage === 'lunarea' ? 'Penjualan Lunarea' : viewPage === 'interior' ? 'Penjualan Interior' : 'Uang Muka Interior';
+  const currentSourceTone: BadgeTone = viewPage === 'interior' ? 'purple' : viewPage === 'offline' ? 'blue' : viewPage === 'lunarea' ? 'orange' : viewPage === 'uangMuka' ? 'orange' : 'red';
+  const pageTitle = viewPage === 'all' ? 'Piutang Customer' : viewPage === 'online' ? 'Piutang Online' : viewPage === 'lunarea' ? 'Piutang Lunarea' : viewPage === 'offline'
     ? 'Piutang Offline'
     : viewPage === 'interior'
       ? 'Piutang Interior'
       : 'Uang Muka Interior';
   const pageDescription = viewPage === 'all' || viewPage === 'online'
-    ? 'Tagihan berbasis invoice, termasuk PPN jika digunakan. Saldo akhir membawa seluruh riwayat sampai tanggal akhir; pembayaran yang belum terpakai dipisah ke Uang Muka.'
+    ? 'Tagihan berbasis invoice Offline, Interior, dan Online; Lunarea ditampilkan terpisah. Termasuk PPN jika digunakan. Saldo akhir membawa riwayat sampai tanggal akhir.'
+    : viewPage === 'lunarea'
+      ? 'Tagihan dari invoice Penjualan Lunarea. Data Lunarea ditampilkan terpisah dari sumber penjualan lain.'
     : viewPage === 'offline'
     ? 'Sisa tagihan customer dari Invoice Penjualan Offline, termasuk PPN jika digunakan. Gunakan tanggal Dari untuk melihat Saldo Awal.'
     : viewPage === 'interior'
@@ -365,7 +368,7 @@ function PiutangUsahaContent() {
       <FinanceSectionNav active={viewPage} />
       {viewPage !== 'uangMuka' && <label className="flex flex-wrap items-center gap-3 text-sm font-semibold">Sumber penjualan
         <select aria-label="Sumber penjualan" value={viewPage} onChange={event => router.replace('/dashboard/piutang-usaha?view=' + event.target.value)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3">
-          <option value="all">Semua sumber</option><option value="offline">Offline</option><option value="interior">Interior</option><option value="online">Online</option>
+        <option value="all">Semua kecuali Lunarea</option><option value="offline">Offline</option><option value="lunarea">Lunarea (terpisah)</option><option value="interior">Interior</option><option value="online">Online</option>
         </select>
       </label>}
 
@@ -644,7 +647,7 @@ function PiutangUsahaContent() {
                     <td className="px-4 py-3 text-sm whitespace-nowrap" style={{ color: '#64748b' }}>{row.tanggal ? formatDate(row.tanggal) : '-'}</td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1 mb-1">
-                        {row.sumber !== '-' && <Badge tone={row.sumber === 'OFFLINE' ? 'blue' : 'purple'}>{row.sumber}</Badge>}
+                        {row.sumber !== '-' && <Badge tone={row.sumber === 'OFFLINE' ? 'blue' : row.sumber === 'LUNAREA' ? 'orange' : 'purple'}>{row.sumber}</Badge>}
                         {row.faktur && row.faktur !== '-' && <Badge tone={row.faktur === 'FAKTUR' ? 'green' : 'orange'}>{fakturLabel(row.faktur)}</Badge>}
                         <Badge tone={jenisTone(row.jenis)}>{row.jenis === 'SALDO_AWAL' ? 'SISA AWAL' : row.jenis}</Badge>
                       </div>

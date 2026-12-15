@@ -16,7 +16,7 @@ type Column = { key: keyof Row; label: string; numeric?: boolean };
 const views = {
   ringkasan: ['Ringkasan Keuangan', 'Penjualan, tagihan customer, dan penerimaan yang tercatat.'],
   penjualan: ['Penjualan', 'Invoice/Sub-Invoice dan retur dalam periode. Proforma biasa bukan penjualan.'],
-  uangMuka: ['Uang Muka Customer', 'Pembayaran yang belum dialokasikan ke tagihan, untuk seluruh sumber penjualan.'],
+  uangMuka: ['Uang Muka Customer', 'Pembayaran yang belum dialokasikan ke tagihan, kecuali Penjualan Lunarea yang dilaporkan terpisah.'],
   kasBank: ['Kas & Bank', 'Mutasi akun penerimaan dan pengeluaran dari transaksi yang sudah tercatat.'],
   marketplace: ['Dana Marketplace', 'Dana customer di gateway, pencairan ke bank, dan potongan biaya.'],
   laporan: ['Laporan Akun', 'Saldo awal, debit, kredit, dan saldo akhir akun dari jurnal transaksi penjualan.'],
@@ -30,7 +30,12 @@ const links = [
   ['kasBank', 'Kas & Bank', 'Penerimaan menurut akun kas atau rekening.'],
   ['marketplace', 'Dana Marketplace', 'Saldo gateway, bank, dan biaya pencairan.'],
 ] as const;
-const hrefFor = (key: string) => key === 'piutang' ? '/dashboard/piutang-usaha?view=all' : `/dashboard/keuangan?view=${key}`;
+const hrefFor = (key: string, source = '') => {
+  if (key === 'piutang') return `/dashboard/piutang-usaha?view=${source ? source.toLowerCase() : 'all'}`;
+  const query = new URLSearchParams({ view: key });
+  if (source) query.set('sumber', source);
+  return `/dashboard/keuangan?${query}`;
+};
 const numericColumns = (keys: (keyof Row)[], labels: string[]): Column[] => keys.map((key, i) => ({ key, label: labels[i], numeric: true }));
 function columnsFor(view: View): Column[] {
   if (view === 'laporan') return [{ key: 'account', label: 'Kode Akun' }, { key: 'description', label: 'Nama Akun' },
@@ -115,7 +120,7 @@ export default function FinanceWorkspace() {
     <form onSubmit={event => { event.preventDefault(); setPage(1); setFilters({ ...draft }); }} className="grid grid-cols-2 items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex sm:flex-wrap">
       <label className="grid gap-1 text-xs font-semibold">Dari tanggal<input className={control} type="date" value={draft.from} max={draft.to || undefined} onChange={event => setDraft({ ...draft, from: event.target.value })} /></label>
       <label className="grid gap-1 text-xs font-semibold">Sampai tanggal<input className={control} type="date" value={draft.to} min={draft.from || undefined} onChange={event => setDraft({ ...draft, to: event.target.value })} /></label>
-      <label className="grid gap-1 text-xs font-semibold">Sumber<select className={control} value={view === 'marketplace' ? 'ONLINE' : draft.sumber} disabled={view === 'marketplace'} onChange={event => setDraft({ ...draft, sumber: event.target.value })}><option value="">Semua sumber</option><option value="OFFLINE">Offline</option><option value="LUNAREA">Lunarea</option><option value="INTERIOR">Interior</option><option value="ONLINE">Online</option></select></label>
+      <label className="grid gap-1 text-xs font-semibold">Sumber<select className={control} value={view === 'marketplace' ? 'ONLINE' : draft.sumber} disabled={view === 'marketplace'} onChange={event => setDraft({ ...draft, sumber: event.target.value })}><option value="">Semua kecuali Lunarea</option><option value="OFFLINE">Offline</option><option value="LUNAREA">Lunarea (terpisah)</option><option value="INTERIOR">Interior</option><option value="ONLINE">Online</option></select></label>
       {view === 'kasBank' && <label className="grid gap-1 text-xs font-semibold">Akun<select className={control} value={draft.account} onChange={event => setDraft({ ...draft, account: event.target.value })}><option value="">Semua akun</option>{(report?.accounts || []).map(row => <option key={row.id} value={row.account}>{row.description}</option>)}</select></label>}
       <button className={`${control} !border-red-700 !bg-red-700 font-semibold !text-white`} type="submit">Terapkan</button>
       <button className={control} type="button" onClick={() => { const value = { ...draft, from: '', to: '' }; setDraft(value); setFilters(value); setPage(1); }}>Semua waktu</button>
@@ -127,7 +132,7 @@ export default function FinanceWorkspace() {
         <section aria-label="Angka utama" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{metrics[view].map(([key, label, caption]) => <div key={key} className="rounded-xl border border-slate-200 bg-white p-4"><h2 className="text-sm font-semibold text-slate-700">{label}</h2><p className="mt-2 break-words text-xl font-bold tabular-nums">{formatRupiah(sum[key] || 0)}</p><p className="mt-2 text-xs text-slate-600">{caption}</p>{view === 'ringkasan' && <Link className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-red-700 underline" href={reportHref(({ sales: 'penjualan', receivable: 'piutang', advance: 'uangMuka', bankIn: 'kasBank' } as Record<string, string>)[key])}>Lihat rincian {label.toLowerCase()}</Link>}</div>)}</section>
         {sum.unclassified !== 0 && (view === 'ringkasan' || view === 'kasBank') && <aside className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">{formatRupiah(sum.unclassified)} masih di akun Kas/Bank Belum Diklasifikasi. Nominal ini belum dianggap sebagai penerimaan rekening bank tertentu. Cocokkan metode dan bukti pembayaran.</aside>}
         {(view === 'kasBank' || view === 'laporan') && <aside className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">Ini saldo transaksi penjualan yang tercatat, bukan saldo rekening hasil rekonsiliasi bank. Saldo pembukaan bank, pembelian, HPP, dan seluruh pengeluaran operasional belum dicakup; ini bukan neraca atau laba rugi lengkap.</aside>}
-        {view === 'ringkasan' && <section aria-label="Buka laporan" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{links.map(([key, label, description]) => <Link key={key} href={hrefFor(key)} className="rounded-xl border border-slate-200 bg-white p-4 hover:border-red-400 focus-visible:outline-2 focus-visible:outline-red-600"><h2 className="font-semibold">{label} →</h2><p className="mt-2 text-sm text-slate-600">{description}</p></Link>)}</section>}
+        {view === 'ringkasan' && <section aria-label="Buka laporan" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{links.map(([key, label, description]) => <Link key={key} href={hrefFor(key, filters.sumber)} className="rounded-xl border border-slate-200 bg-white p-4 hover:border-red-400 focus-visible:outline-2 focus-visible:outline-red-600"><h2 className="font-semibold">{label} →</h2><p className="mt-2 text-sm text-slate-600">{description}</p></Link>)}</section>}
         <section className="overflow-hidden rounded-xl border border-slate-200 bg-white"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4"><h2 className="font-semibold">{view === 'ringkasan' ? 'Invoice dan retur dalam periode' : 'Rincian laporan'} <span className="text-sm font-normal text-slate-600">({report.total})</span></h2><button className={control} onClick={exportRows} disabled={exporting}>{exporting ? 'Menyiapkan…' : 'Ekspor semua hasil CSV'}</button></div>
           {exportError && <p role="alert" className="p-4 text-red-700">{exportError}</p>}
           <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="bg-slate-50 text-slate-700"><tr>{columns.map(column => <th key={column.key} scope="col" className={`whitespace-nowrap px-4 py-3 ${column.numeric ? 'text-right' : 'text-left'}`}>{column.label}</th>)}<th scope="col" className="px-4 py-3">Rincian</th></tr></thead><tbody>

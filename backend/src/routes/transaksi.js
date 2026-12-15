@@ -21,10 +21,12 @@ const DEFAULT_COA = [
   { code: '2102', name: 'Uang Muka Customer', type: 'KEWAJIBAN', normal_balance: 'KREDIT', description: 'Pembayaran customer yang belum dipakai untuk tagihan' },
   { code: '2101', name: 'PPN Keluaran', type: 'KEWAJIBAN', normal_balance: 'KREDIT', description: 'PPN yang dipungut dari customer' },
   { code: '4101', name: 'Penjualan Offline', type: 'PENDAPATAN', normal_balance: 'KREDIT', description: 'Pendapatan penjualan offline/toko' },
+  { code: '4104', name: 'Penjualan Lunarea', type: 'PENDAPATAN', normal_balance: 'KREDIT', description: 'Pendapatan penjualan Lunarea' },
   { code: '4102', name: 'Penjualan Interior', type: 'PENDAPATAN', normal_balance: 'KREDIT', description: 'Pendapatan proyek interior' },
   { code: '4103', name: 'Penjualan Online', type: 'PENDAPATAN', normal_balance: 'KREDIT', description: 'Nilai invoice penjualan online' },
   { code: '4203', name: 'Retur Penjualan Online', type: 'PENDAPATAN', normal_balance: 'DEBIT', description: 'Pengembalian dana penjualan online' },
   { code: '4201', name: 'Retur Penjualan Offline', type: 'PENDAPATAN', normal_balance: 'DEBIT', description: 'Pengurang pendapatan/piutang offline' },
+  { code: '4204', name: 'Retur Penjualan Lunarea', type: 'PENDAPATAN', normal_balance: 'DEBIT', description: 'Pengurang pendapatan/piutang Lunarea' },
   { code: '4202', name: 'Retur Penjualan Interior', type: 'PENDAPATAN', normal_balance: 'DEBIT', description: 'Pengurang pendapatan/piutang interior' },
 ];
 

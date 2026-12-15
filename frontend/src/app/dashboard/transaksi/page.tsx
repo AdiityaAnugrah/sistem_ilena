@@ -26,7 +26,7 @@ interface Line {
 interface TransactionRow {
   id: string;
   tanggal: string;
-  sumber: 'OFFLINE' | 'INTERIOR' | 'ONLINE';
+  sumber: 'OFFLINE' | 'LUNAREA' | 'INTERIOR' | 'ONLINE';
   jenis: 'INVOICE' | 'PEMBAYARAN' | 'RETUR' | 'UANG_MUKA_TERPAKAI' | 'PENYESUAIAN_RETUR' | 'PENYESUAIAN_PPN' | 'PENCAIRAN';
   referensi: string;
   customer: string;
@@ -134,7 +134,7 @@ export default function TransaksiPage() {
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-black tracking-tight" style={{ color: '#0f172a' }}>Jurnal & Daftar Akun</h1>
-          <p className="text-sm mt-1" style={{ color: '#64748b' }}>Jurnal seluruh sumber penjualan. Mutasi mengikuti periode; piutang membawa saldo sampai tanggal akhir dan tidak dibatasi jenis jurnal.</p>
+          <p className="text-sm mt-1" style={{ color: '#64748b' }}>Jurnal gabungan tidak menyertakan Lunarea. Pilih Lunarea untuk melihat jurnalnya secara terpisah. Mutasi mengikuti periode; piutang membawa saldo sampai tanggal akhir.</p>
         </div>
         <button onClick={exportCsv} disabled={exporting} className="inline-flex min-h-11 items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold disabled:opacity-50" style={{ background: '#fff', color: '#475569', border: '1px solid #e2e8f0' }}>
           <FileDown className="h-4 w-4" />
@@ -166,8 +166,9 @@ export default function TransaksiPage() {
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Cari customer, no PO, referensi..." className="pl-9 pr-3 py-2 rounded-xl text-sm outline-none" style={{ width: 280, background: '#f8fafc', border: '1px solid #e2e8f0', color: '#334155' }} />
           </form>
           <select value={sumber} onChange={e => { setSumber(e.target.value); setPage(1); }} className="px-3 py-2 rounded-xl text-sm outline-none" style={{ background: '#f8fafc', border: '1px solid #e2e8f0', color: '#334155' }}>
-            <option value="">Semua Sumber</option>
+            <option value="">Semua kecuali Lunarea</option>
             <option value="OFFLINE">Offline</option>
+            <option value="LUNAREA">Lunarea (terpisah)</option>
             <option value="INTERIOR">Interior</option>
             <option value="ONLINE">Online</option>
           </select>
@@ -203,7 +204,7 @@ export default function TransaksiPage() {
                 <>
                   <tr key={row.id} style={{ borderBottom: '1px solid #f8fafc' }}>
                     <td className="px-4 py-3 text-sm" style={{ color: '#64748b' }}>{formatDate(row.tanggal)}</td>
-                    <td className="px-4 py-3"><Badge tone={row.sumber === 'OFFLINE' ? 'blue' : 'purple'}>{row.sumber}</Badge></td>
+                    <td className="px-4 py-3"><Badge tone={row.sumber === 'OFFLINE' ? 'blue' : row.sumber === 'LUNAREA' ? 'orange' : 'purple'}>{row.sumber}</Badge></td>
                     <td className="px-4 py-3"><Badge tone={row.jenis === 'PEMBAYARAN' ? 'green' : row.jenis === 'RETUR' ? 'orange' : 'red'}>{row.jenis}</Badge></td>
                     <td className="px-4 py-3 text-xs font-mono font-bold" style={{ color: '#334155' }}>{row.referensi}</td>
                     <td className="px-4 py-3">

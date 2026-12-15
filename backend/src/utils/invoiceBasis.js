@@ -52,11 +52,15 @@ function allocate(documents, payments, credits) {
 
 function createInvoiceBasis(models) {
   const finance = createInteriorFinance(models);
-  async function load({ source = '', isTest = 0, to = '', scope = {}, withPayments = true, includeInteriorHistory = false } = {}) {
+  async function load({ source = '', isTest = 0, to = '', scope = {}, withPayments = true, includeInteriorHistory = false, includeLunarea = false } = {}) {
     const documents = [], payments = [], credits = [], onlineEntries = [], onlineJournal = [];
     const interiorHistory = [];
     const documentWhere = to ? { tanggal: { [Op.lte]: to } } : {};
-    const sources = ['OFFLINE', 'LUNAREA', 'INTERIOR', 'ONLINE'].filter(value => !source || value === source);
+    // Finance aggregates omit Lunarea unless explicitly selected. A sales
+    // registry can opt into all sources without changing finance semantics.
+    const sources = ['OFFLINE', 'INTERIOR', 'ONLINE'].filter(value => !source || value === source);
+    if (source === 'LUNAREA') sources.push('LUNAREA');
+    else if (!source && includeLunarea) sources.splice(1, 0, 'LUNAREA');
     for (const sumber of sources) {
       const suffix = ['OFFLINE', 'LUNAREA'].includes(sumber) ? 'Offline' : sumber === 'INTERIOR' ? 'Interior' : 'Online';
       const parent = models[`Penjualan${suffix}`], item = models[`Penjualan${suffix}Item`];
