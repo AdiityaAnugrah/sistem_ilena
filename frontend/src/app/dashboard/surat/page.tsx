@@ -21,6 +21,7 @@ const TIPE_CONFIG: Record<string, { label: string; bg: string; color: string; bo
 
 const SUMBER_CONFIG: Record<string, { label: string; bg: string; color: string; border: string; icon: any }> = {
   OFFLINE: { label: 'Offline', bg: '#fff1f1', color: '#dc2626', border: '#fecaca', icon: Store },
+  LUNAREA: { label: 'Lunarea', bg: '#fff7ed', color: '#c2410c', border: '#fed7aa', icon: Store },
   INTERIOR: { label: 'Interior', bg: '#f0f9ff', color: '#0369a1', border: '#bae6fd', icon: Building2 },
   ONLINE: { label: 'Online', bg: '#f5f3ff', color: '#7c3aed', border: '#ddd6fe', icon: Globe2 },
 };
@@ -28,7 +29,7 @@ const SUMBER_CONFIG: Record<string, { label: string; bg: string; color: string; 
 interface SuratRow {
   nomor: string;
   tipe: string;
-  sumber: 'OFFLINE' | 'INTERIOR' | 'ONLINE';
+  sumber: 'OFFLINE' | 'LUNAREA' | 'INTERIOR' | 'ONLINE';
   nama_penerima: string;
   tanggal: string;
   penjualan_id: number;
@@ -113,6 +114,7 @@ export default function SemuaSuratPage() {
 
   const goToDetail = (row: SuratRow) => {
     if (row.sumber === 'OFFLINE') router.push(`/dashboard/penjualan/offline/${row.penjualan_id}`);
+    else if (row.sumber === 'LUNAREA') router.push(`/dashboard/penjualan/lunarea/${row.penjualan_id}`);
     else if (row.sumber === 'INTERIOR') router.push(`/dashboard/penjualan/interior/${row.penjualan_id}`);
     else router.push(`/dashboard/penjualan/online/${row.penjualan_id}`);
   };
@@ -151,13 +153,13 @@ export default function SemuaSuratPage() {
                 Semua Dokumen
               </Typography>
               <Typography sx={{ fontSize: 13, color: '#cbd5e1', mt: 0.7 }}>
-                Arsip surat Offline, Interior, dan Online dalam satu halaman.
+                Arsip dokumen Offline, Lunarea, Interior, dan Online dalam satu halaman.
               </Typography>
             </Box>
           </Box>
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
             <Chip label={`${total} Dokumen`} sx={{ height: 34, borderRadius: '999px', fontWeight: 900, color: '#fff', background: 'rgba(255,255,255,.12)', border: '1px solid rgba(255,255,255,.16)' }} />
-            <Chip label="Offline + Interior + Online" sx={{ height: 34, borderRadius: '999px', fontWeight: 900, color: '#fecaca', background: 'rgba(250,47,47,.12)', border: '1px solid rgba(254,202,202,.18)' }} />
+            <Chip label="Offline + Lunarea + Interior + Online" sx={{ height: 34, borderRadius: '999px', fontWeight: 900, color: '#fecaca', background: 'rgba(250,47,47,.12)', border: '1px solid rgba(254,202,202,.18)' }} />
           </Box>
         </Box>
       </Box>
@@ -196,6 +198,7 @@ export default function SemuaSuratPage() {
                   <Select value={sumberFilter} displayEmpty onChange={e => { setSumberFilter(e.target.value); setPage(1); fetchData(search, 1, tipeFilter, e.target.value); }} sx={{ borderRadius: '14px', bgcolor: '#fff', minHeight: 42 }}>
                     <MenuItem value="">Semua</MenuItem>
                     <MenuItem value="OFFLINE">Offline</MenuItem>
+                    <MenuItem value="LUNAREA">Lunarea</MenuItem>
                     <MenuItem value="INTERIOR">Interior</MenuItem>
                     <MenuItem value="ONLINE">Online</MenuItem>
                   </Select>

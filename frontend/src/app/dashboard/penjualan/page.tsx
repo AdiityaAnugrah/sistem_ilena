@@ -42,7 +42,7 @@ interface PenjualanRow {
   tanggal: string;
   nama_customer: string;
   no_po: string | null;
-  sumber: 'OFFLINE' | 'ONLINE' | 'INTERIOR';
+  sumber: 'OFFLINE' | 'LUNAREA' | 'ONLINE' | 'INTERIOR';
   faktur: string;
   status: string;
   jumlah_item: number;
@@ -54,7 +54,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: "default" | "primary
   COMPLETED: { label: 'Selesai', color: 'success' },
 };
 
-type SumberFilter = '' | 'OFFLINE' | 'ONLINE' | 'INTERIOR';
+type SumberFilter = '' | 'OFFLINE' | 'LUNAREA' | 'ONLINE' | 'INTERIOR';
 type StatusFilter = '' | 'DRAFT' | 'ACTIVE' | 'COMPLETED';
 type FakturFilter = '' | 'FAKTUR' | 'NON_FAKTUR';
 type PenjualanSummary = {
@@ -132,6 +132,7 @@ export default function SemuaPenjualanPage() {
 
   const getDetailHref = (row: PenjualanRow) => {
     if (row.sumber === 'OFFLINE') return `/dashboard/penjualan/offline/${row.id}`;
+    if (row.sumber === 'LUNAREA') return `/dashboard/penjualan/lunarea/${row.id}`;
     if (row.sumber === 'ONLINE') return `/dashboard/penjualan/online/${row.id}`;
     return `/dashboard/penjualan/interior/${row.id}`;
   };
@@ -182,6 +183,7 @@ export default function SemuaPenjualanPage() {
                   <Select labelId="kat-label" value={sumberFilter} label="Sumber" onChange={e => setSumberFilter(e.target.value as SumberFilter)} sx={{ borderRadius: '10px', bgcolor: '#fff' }}>
                     <MenuItem value="">Semua</MenuItem>
                     <MenuItem value="OFFLINE">Offline</MenuItem>
+                    <MenuItem value="LUNAREA">Lunarea</MenuItem>
                     <MenuItem value="ONLINE">Online</MenuItem>
                     <MenuItem value="INTERIOR">Interior</MenuItem>
                   </Select>
@@ -225,10 +227,10 @@ export default function SemuaPenjualanPage() {
                       <div className="mobile-record-meta">No. PO: {row.no_po || '-'}</div>
                     </div>
                     <Chip
-                              label={row.sumber === 'INTERIOR' ? 'Interior' : row.sumber === 'ONLINE' ? 'Online' : 'Offline'}
+                              label={row.sumber === 'INTERIOR' ? 'Interior' : row.sumber === 'ONLINE' ? 'Online' : row.sumber === 'LUNAREA' ? 'Lunarea' : 'Offline'}
                       size="small"
                       variant="outlined"
-                              color={row.sumber === 'INTERIOR' ? 'secondary' : row.sumber === 'ONLINE' ? 'success' : 'primary'}
+                              color={row.sumber === 'INTERIOR' ? 'secondary' : row.sumber === 'ONLINE' ? 'success' : row.sumber === 'LUNAREA' ? 'warning' : 'primary'}
                       sx={{ fontWeight: 800, borderRadius: '8px', flexShrink: 0 }}
                     />
                   </div>

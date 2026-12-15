@@ -9,7 +9,7 @@ interface SuratItem {
   tipe: string;
   tanggal: string;
   nama_penerima: string;
-  sumber: 'OFFLINE' | 'INTERIOR' | 'ONLINE';
+  sumber: 'OFFLINE' | 'LUNAREA' | 'INTERIOR' | 'ONLINE';
   penjualan_id: number;
 }
 
@@ -184,6 +184,7 @@ export default function SemuaSuratPage() {
           >
             <option value="">Semua Sumber</option>
             <option value="OFFLINE">Offline</option>
+            <option value="LUNAREA">Lunarea</option>
             <option value="INTERIOR">Interior</option>
             <option value="ONLINE">Online</option>
           </select>
@@ -258,9 +259,9 @@ export default function SemuaSuratPage() {
                           {item.tipe}
                         </span>
                         <span className="sc-badge" style={{
-                          background: item.sumber === 'OFFLINE' ? '#eff6ff' : item.sumber === 'INTERIOR' ? '#f0fdf4' : '#fff1f2',
-                          color: item.sumber === 'OFFLINE' ? '#2563eb' : item.sumber === 'INTERIOR' ? '#15803d' : '#dc2626',
-                          border: `1px solid ${item.sumber === 'OFFLINE' ? '#bfdbfe' : item.sumber === 'INTERIOR' ? '#bbf7d0' : '#fecdd3'}`,
+                          background: item.sumber === 'OFFLINE' ? '#eff6ff' : item.sumber === 'LUNAREA' ? '#fff7ed' : item.sumber === 'INTERIOR' ? '#f0fdf4' : '#fff1f2',
+                          color: item.sumber === 'OFFLINE' ? '#2563eb' : item.sumber === 'LUNAREA' ? '#c2410c' : item.sumber === 'INTERIOR' ? '#15803d' : '#dc2626',
+                          border: `1px solid ${item.sumber === 'OFFLINE' ? '#bfdbfe' : item.sumber === 'LUNAREA' ? '#fed7aa' : item.sumber === 'INTERIOR' ? '#bbf7d0' : '#fecdd3'}`,
                         }}>
                           {item.sumber}
                         </span>

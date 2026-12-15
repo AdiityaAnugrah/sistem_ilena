@@ -34,7 +34,7 @@ interface TreeData {
     pakai_ppn?: number;
     ppn_persen?: string;
   };
-  sumber: 'OFFLINE' | 'INTERIOR' | 'ONLINE';
+  sumber: 'OFFLINE' | 'LUNAREA' | 'INTERIOR' | 'ONLINE';
   ringkasan: {
     total_nilai?: number;
     total_qty?: number;
@@ -204,7 +204,7 @@ export default function TreeSuratPage() {
     { label: 'Selesai', done: penjualan.status === 'SELESAI', icon: CheckCircle2 },
   ];
 
-  const steps = src === 'OFFLINE' ? stepsOffline : src === 'INTERIOR' ? stepsInterior : stepsOnline;
+  const steps = src === 'OFFLINE' || src === 'LUNAREA' ? stepsOffline : src === 'INTERIOR' ? stepsInterior : stepsOnline;
   const lastDoneIdx = steps.reduce((acc, s, i) => s.done ? i : acc, -1);
 
   const allDokumen = [
@@ -287,7 +287,7 @@ export default function TreeSuratPage() {
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, flexShrink: 0 }}>
             <Chip label={status.label} size="small" sx={{ fontWeight: 700, fontSize: 9, height: 20, backgroundColor: status.bg, color: status.color }} />
-            <Chip label={src} size="small" sx={{ fontWeight: 700, fontSize: 9, height: 20, backgroundColor: src === 'OFFLINE' ? '#eff6ff' : '#f0fdf4', color: src === 'OFFLINE' ? '#2563eb' : '#15803d' }} />
+            <Chip label={src} size="small" sx={{ fontWeight: 700, fontSize: 9, height: 20, backgroundColor: src === 'LUNAREA' ? '#fff7ed' : src === 'OFFLINE' ? '#eff6ff' : '#f0fdf4', color: src === 'LUNAREA' ? '#c2410c' : src === 'OFFLINE' ? '#2563eb' : '#15803d' }} />
           </div>
         </div>
 
@@ -358,7 +358,7 @@ export default function TreeSuratPage() {
       )}
 
       {/* Stats OFFLINE */}
-      {src === 'OFFLINE' && (ringkasan.total_nilai || 0) > 0 && (
+      {(src === 'OFFLINE' || src === 'LUNAREA') && (ringkasan.total_nilai || 0) > 0 && (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
           <div className="td-card" style={{ padding: '12px 14px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
