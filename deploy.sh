@@ -20,6 +20,7 @@ node scripts/migrate-interior-costs.js --apply --deployment
 node scripts/migrate-online-settlements.js --apply --deployment
 node scripts/migrate-finance-source.js --apply --deployment
 node scripts/migrate-lunarea.js --apply --deployment
+node scripts/migrate-cancelled-sales.js --apply --deployment
 
 echo "[4/6] Reload backend (graceful)..."
 pm2 reload ilena-backend --update-env

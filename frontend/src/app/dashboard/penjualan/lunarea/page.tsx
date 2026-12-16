@@ -18,6 +18,7 @@ const STATUS_CONFIG: Record<string, { label: string; color: 'default' | 'primary
   DRAFT:     { label: 'Draft',   color: 'default' },
   ACTIVE:    { label: 'Aktif',   color: 'info' },
   COMPLETED: { label: 'Selesai', color: 'success' },
+  DIBATALKAN:{ label: 'Dibatalkan', color: 'error' },
 };
 
 interface OfflineDoc {
@@ -146,6 +147,7 @@ export default function PenjualanOfflinePage() {
                     <MenuItem value="DRAFT">Draft</MenuItem>
                     <MenuItem value="ACTIVE">Aktif</MenuItem>
                     <MenuItem value="COMPLETED">Selesai</MenuItem>
+                    <MenuItem value="DIBATALKAN">Dibatalkan</MenuItem>
                   </Select>
                 </FormControl>
               </Grid>

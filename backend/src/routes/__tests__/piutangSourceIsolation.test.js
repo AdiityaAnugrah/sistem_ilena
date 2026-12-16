@@ -50,7 +50,8 @@ describe('isolasi sumber laporan piutang', () => {
   test.each([['ADMIN', 0], ['TEST', 1]])('pemisahan data role %s tetap dipertahankan', async (role, isTest) => {
     const res = await request(app).get('/piutang-usaha/rekap?sumber=interior').set('x-test-role', role);
     expect(res.status).toBe(200);
-    expect(models.InvoiceInterior.findAll.mock.calls[0][0].include[0].where).toEqual({ is_test: isTest });
+    expect(models.InvoiceInterior.findAll.mock.calls[0][0].include[0].where.is_test).toBe(isTest);
+    expect(models.InvoiceInterior.findAll.mock.calls[0][0].include[0].where.status).toMatchObject({ [require('sequelize').Op.ne]: 'DIBATALKAN' });
     expect(models.Invoice.findAll).not.toHaveBeenCalled();
   });
 });

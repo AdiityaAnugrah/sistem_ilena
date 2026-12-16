@@ -40,6 +40,7 @@ const StatusBadge = ({ status }: { status: string }) => {
     DRAFT:     { label: 'Draft',    cls: 'badge-draft' },
     ACTIVE:    { label: 'Aktif',    cls: 'badge-active' },
     COMPLETED: { label: 'Selesai', cls: 'badge-completed' },
+    DIBATALKAN:{ label: 'Dibatalkan', cls: 'bg-red-100 text-red-800 border border-red-300' },
   };
   const s = map[status] || { label: status, cls: 'badge-draft' };
   return <span className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold ${s.cls}`}>{s.label}</span>;
@@ -897,6 +898,19 @@ export default function PenjualanOfflineDetail() {
     }
   };
 
+  const handleCancelSale = async () => {
+    const alasan_batal = window.prompt('Alasan pembatalan (minimal 5 karakter):');
+    if (alasan_batal === null) return;
+    if (alasan_batal.trim().length < 5) { toast.error('Alasan pembatalan minimal 5 karakter.'); return; }
+    setStatusLoading(true);
+    try {
+      await api.patch(`/penjualan-lunarea/${id}/status`, { status: 'DIBATALKAN', alasan_batal });
+      toast.success('Penjualan dibatalkan. Nomor dan dokumennya tetap tersimpan; laporan keuangan tidak menghitungnya.');
+      fetchData();
+    } catch (err: any) { toast.error(err.response?.data?.message || 'Gagal membatalkan penjualan'); }
+    finally { setStatusLoading(false); }
+  };
+
   if (loading) {
     return (
       <div className="space-y-6">
@@ -981,7 +995,8 @@ export default function PenjualanOfflineDetail() {
         </div>
         <div className="flex items-center gap-2">
           <StatusBadge status={data.status} />
-          {canEditIdentitas && (
+          {canEditIdentitas && isPenjualan && data.status !== 'DIBATALKAN' && <button onClick={handleCancelSale} disabled={statusLoading || isLocked} className="px-3 py-1.5 rounded-lg text-xs font-semibold text-red-700 bg-red-50 border border-red-200 disabled:opacity-50">Batalkan</button>}
+          {canEditIdentitas && data.status !== 'DIBATALKAN' && (
             <button
               onClick={() => handleUpdateStatus(data.status === 'COMPLETED' ? 'ACTIVE' : 'COMPLETED')}
               disabled={statusLoading || isLocked}
@@ -998,6 +1013,8 @@ export default function PenjualanOfflineDetail() {
           )}
         </div>
       </div>
+
+      {data.status === 'DIBATALKAN' && <div role="status" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Transaksi dibatalkan; nomor dan dokumen tetap tersimpan. Alasan: {data.alasan_batal || '—'}</div>}
 
       {isPenjualan && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

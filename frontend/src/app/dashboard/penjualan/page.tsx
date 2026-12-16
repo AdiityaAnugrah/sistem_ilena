@@ -52,10 +52,11 @@ const STATUS_CONFIG: Record<string, { label: string; color: "default" | "primary
   DRAFT:     { label: 'Draft',    color: 'default' },
   ACTIVE:    { label: 'Aktif',    color: 'info' },
   COMPLETED: { label: 'Selesai', color: 'success' },
+  DIBATALKAN:{ label: 'Dibatalkan', color: 'error' },
 };
 
 type SumberFilter = '' | 'OFFLINE' | 'LUNAREA' | 'ONLINE' | 'INTERIOR';
-type StatusFilter = '' | 'DRAFT' | 'ACTIVE' | 'COMPLETED';
+type StatusFilter = '' | 'DRAFT' | 'ACTIVE' | 'COMPLETED' | 'DIBATALKAN';
 type FakturFilter = '' | 'FAKTUR' | 'NON_FAKTUR';
 type PenjualanSummary = {
   totalNilai: number;
@@ -197,6 +198,7 @@ export default function SemuaPenjualanPage() {
                     <MenuItem value="DRAFT">Draft</MenuItem>
                     <MenuItem value="ACTIVE">Aktif</MenuItem>
                     <MenuItem value="COMPLETED">Selesai</MenuItem>
+                    <MenuItem value="DIBATALKAN">Dibatalkan</MenuItem>
                   </Select>
                 </FormControl>
               </Grid>

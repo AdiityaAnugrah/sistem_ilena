@@ -11,6 +11,7 @@ interface SuratItem {
   nama_penerima: string;
   sumber: 'OFFLINE' | 'LUNAREA' | 'INTERIOR' | 'ONLINE';
   penjualan_id: number;
+  status?: string | null;
 }
 
 const TIPE_STYLE: Record<string, { bg: string; color: string; border: string }> = {
@@ -265,6 +266,7 @@ export default function SemuaSuratPage() {
                         }}>
                           {item.sumber}
                         </span>
+                        {item.status === 'DIBATALKAN' && <span className="sc-badge" style={{ background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' }}>BATAL</span>}
                       </div>
                     </div>
                     <ChevronRight size={16} color="#cbd5e1" style={{ flexShrink: 0 }} />

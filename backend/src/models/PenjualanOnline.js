@@ -29,6 +29,9 @@ const PenjualanOnline = sequelize.define('penjualan_online', {
     allowNull: false,
     defaultValue: 'DIPROSES',
   },
+  alasan_batal: { type: DataTypes.TEXT, allowNull: true, defaultValue: null },
+  dibatalkan_pada: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
+  dibatalkan_oleh: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
   is_test: { type: DataTypes.TINYINT(1), allowNull: false, defaultValue: 0 },
   created_by: { type: DataTypes.INTEGER },
 }, {

@@ -10,9 +10,10 @@ describe('alur status dan retur penjualan online', () => {
     expect(isAllowedStatusTransition('SELESAI', 'DIKIRIM')).toBe(false);
   });
 
-  test('pembatalan hanya dapat dilakukan saat masih diproses', () => {
+  test('pembatalan mempertahankan nomor dan dapat dilakukan saat transaksi masih aktif', () => {
     expect(isAllowedStatusTransition('DIPROSES', 'DIBATALKAN')).toBe(true);
-    expect(isAllowedStatusTransition('DIKIRIM', 'DIBATALKAN')).toBe(false);
+    expect(isAllowedStatusTransition('DIKIRIM', 'DIBATALKAN')).toBe(true);
+    expect(isAllowedStatusTransition('SELESAI', 'DIBATALKAN')).toBe(true);
   });
 
   test('retur sebagian tidak dianggap retur penuh', () => {

@@ -1,11 +1,11 @@
 const { selectLatestBySale } = require('./financialDocuments');
 const money = value => Math.round(Number(value || 0));
 
-function buildOnlineJournal(invoices = [], payments = [], returs = [], line, settlements = []) {
+function buildOnlineJournal(invoices = [], payments = [], returs = [], line, settlements = [], { includeCancelled = false } = {}) {
   const groups = new Map();
   const add = (row, type) => {
     const sale = row.penjualan;
-    if (!sale || (type === 'INVOICE' && sale.status === 'DIBATALKAN')) return;
+    if (!sale || (!includeCancelled && sale.status === 'DIBATALKAN')) return;
     const id = Number(row.penjualan_online_id || sale.id);
     if (!groups.has(id)) groups.set(id, { sale, events: [] });
     groups.get(id).events.push({ type, row });

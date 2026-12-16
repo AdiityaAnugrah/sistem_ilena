@@ -241,15 +241,15 @@ router.get('/uang-muka-interior', authenticate, async (req, res) => {
     const [interiorInvoices, interiorPayments, interiorSubInvoices] = await Promise.all([
       InvoiceInterior.findAll({
         where: documentWhere,
-        include: [{ model: PenjualanInterior, as: 'penjualan', where: { is_test: isTest }, include: [{ model: PenjualanInteriorItem, as: 'items' }] }],
+        include: [{ model: PenjualanInterior, as: 'penjualan', where: { is_test: isTest, status: { [Op.ne]: 'DIBATALKAN' } }, include: [{ model: PenjualanInteriorItem, as: 'items' }] }],
       }),
       PembayaranInterior.findAll({
         where: documentWhere,
-        include: [{ model: PenjualanInterior, as: 'penjualan', where: { is_test: isTest } }],
+        include: [{ model: PenjualanInterior, as: 'penjualan', where: { is_test: isTest, status: { [Op.ne]: 'DIBATALKAN' } } }],
       }),
       ProformaInvoice.findAll({
         where: { ...documentWhere, nomor_sub_invoice: { [Op.ne]: null } },
-        include: [{ model: PenjualanInterior, as: 'penjualan', where: { is_test: isTest }, include: [{ model: PenjualanInteriorItem, as: 'items' }] }],
+        include: [{ model: PenjualanInterior, as: 'penjualan', where: { is_test: isTest, status: { [Op.ne]: 'DIBATALKAN' } }, include: [{ model: PenjualanInteriorItem, as: 'items' }] }],
       }),
     ]);
     const getInvoiceAmount = await prepareInvoiceAmounts(interiorInvoices);

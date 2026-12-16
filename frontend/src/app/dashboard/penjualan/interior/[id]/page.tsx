@@ -214,6 +214,7 @@ export default function PenjualanInteriorDetail() {
   const isLocked = others.length > 0;
 
   const [data, setData] = useState<any>(null);
+  const [cancelLoading, setCancelLoading] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Edit identitas states
@@ -303,6 +304,19 @@ export default function PenjualanInteriorDetail() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const cancelSale = async () => {
+    const alasan_batal = window.prompt('Alasan pembatalan (minimal 5 karakter):');
+    if (alasan_batal === null) return;
+    if (alasan_batal.trim().length < 5) return toast.error('Alasan pembatalan minimal 5 karakter.');
+    setCancelLoading(true);
+    try {
+      await api.patch(`/penjualan-interior/${id}/status`, { alasan_batal });
+      toast.success('Penjualan dibatalkan. Nomor dan dokumen tetap tersimpan; laporan keuangan tidak menghitungnya.');
+      await fetchData();
+    } catch (error: any) { toast.error(error.response?.data?.message || 'Gagal membatalkan penjualan'); }
+    finally { setCancelLoading(false); }
   };
 
   useEffect(() => { fetchData(); }, [id]);
@@ -686,14 +700,18 @@ export default function PenjualanInteriorDetail() {
         <span
           className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold"
           style={
+            data.status === 'DIBATALKAN' ? { background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca' } :
             data.status === 'ACTIVE' ? { background: '#ecfdf5', color: '#059669', border: '1px solid #a7f3d0' } :
             data.status === 'COMPLETED' ? { background: '#fff1f1', color: '#FA2F2F', border: '1px solid #fecaca' } :
             { background: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0' }
           }
         >
-          {data.status}
+          {data.status === 'DIBATALKAN' ? 'Dibatalkan' : data.status}
         </span>
+        {canEditIdentitas && data.status !== 'DIBATALKAN' && <button onClick={cancelSale} disabled={cancelLoading || isLocked} className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 disabled:opacity-50">{cancelLoading ? 'Memproses…' : 'Batalkan'}</button>}
       </div>
+
+      {data.status === 'DIBATALKAN' && <div role="status" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Transaksi dibatalkan; nomor dan dokumen tetap tersimpan. Alasan: {data.alasan_batal || '—'}</div>}
 
       {/* Stats */}
       <div className="grid grid-cols-3 gap-4">

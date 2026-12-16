@@ -52,7 +52,7 @@ function allocate(documents, payments, credits) {
 
 function createInvoiceBasis(models) {
   const finance = createInteriorFinance(models);
-  async function load({ source = '', isTest = 0, to = '', scope = {}, withPayments = true, includeInteriorHistory = false, includeLunarea = false } = {}) {
+  async function load({ source = '', isTest = 0, to = '', scope = {}, withPayments = true, includeInteriorHistory = false, includeLunarea = false, includeCancelled = false } = {}) {
     const documents = [], payments = [], credits = [], onlineEntries = [], onlineJournal = [];
     const interiorHistory = [];
     const documentWhere = to ? { tanggal: { [Op.lte]: to } } : {};
@@ -66,7 +66,7 @@ function createInvoiceBasis(models) {
       const parent = models[`Penjualan${suffix}`], item = models[`Penjualan${suffix}Item`];
       const invoiceModel = ['OFFLINE', 'LUNAREA'].includes(sumber) ? models.Invoice : models[`Invoice${suffix}`];
       const paymentModel = models[`Pembayaran${suffix}`];
-      const saleWhere = { is_test: isTest, ...(['OFFLINE', 'LUNAREA'].includes(sumber) ? { sumber } : {}), ...(scope.faktur ? { faktur: scope.faktur } : {}) };
+      const saleWhere = { is_test: isTest, ...(['OFFLINE', 'LUNAREA'].includes(sumber) ? { sumber } : {}), ...(!includeCancelled ? { status: { [Op.ne]: 'DIBATALKAN' } } : {}), ...(scope.faktur ? { faktur: scope.faktur } : {}) };
       if (sumber === 'INTERIOR' && !scope.customer_key && scope.search) {
         saleWhere.id = { [Op.in]: await searchInteriorProjects(models, saleWhere, documentWhere, scope.search) };
       } else if (scope.customer_key) {
@@ -98,11 +98,11 @@ function createInvoiceBasis(models) {
       };
       const cutoffInvoices = invoices.filter(row => !to || row.tanggal <= to);
       if (sumber === 'ONLINE') {
-        const selected = selectLatestBySale(cutoffInvoices, 'penjualan_online_id').filter(row => row.penjualan?.status !== 'DIBATALKAN');
+        const selected = selectLatestBySale(cutoffInvoices, 'penjualan_online_id').filter(row => includeCancelled || row.penjualan?.status !== 'DIBATALKAN');
         const parents = new Map(selected.map(row => [Number(row.penjualan_online_id || row.penjualan?.id), row]));
         const sales = new Map([...paid, ...returned, ...settled, ...selected].map(row => [Number(row.penjualan_online_id || row.penjualan?.id), row.penjualan]));
         const line = (account_code, debit = 0, kredit = 0) => ({ account_code, debit, kredit });
-        for (const event of buildOnlineJournal(cutoffInvoices, paid.filter(row => !to || row.tanggal <= to), returned.filter(row => !to || row.tanggal <= to), line, settled.filter(row => !to || row.tanggal <= to))) {
+        for (const event of buildOnlineJournal(cutoffInvoices, paid.filter(row => !to || row.tanggal <= to), returned.filter(row => !to || row.tanggal <= to), line, settled.filter(row => !to || row.tanggal <= to), { includeCancelled })) {
           const saleId = Number(event.detail_url.split('/').at(-1));
           const invoice = parents.get(saleId), sale = sales.get(saleId);
           const common = { ...event, saleId, sale: plain(sale), no_po: sale?.id_pesanan || '', faktur: sale?.faktur || 'NON_FAKTUR' };

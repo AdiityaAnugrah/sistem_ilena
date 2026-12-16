@@ -32,8 +32,8 @@ const money = (value) => Math.round(Number(value || 0));
 const STATUS = ['DIPROSES', 'DIKIRIM', 'SELESAI', 'DIBATALKAN', 'RETUR'];
 const STATUS_TRANSITIONS = {
   DIPROSES: ['DIKIRIM', 'DIBATALKAN'],
-  DIKIRIM: ['SELESAI'],
-  SELESAI: [],
+  DIKIRIM: ['SELESAI', 'DIBATALKAN'],
+  SELESAI: ['DIBATALKAN'],
   DIBATALKAN: [],
   RETUR: [],
 };
@@ -489,7 +489,7 @@ router.patch('/:id/status', authenticate, async (req, res) => {
     const status = String(req.body.status || '').toUpperCase();
     if (!STATUS.includes(status)) return res.status(400).json({ message: 'Status tidak valid' });
     if (status === online.status) return res.json({ message: 'Status tidak berubah', status });
-    if (!isAllowedStatusTransition(online.status, status)) {
+    if (status !== 'DIBATALKAN' && !isAllowedStatusTransition(online.status, status)) {
       return res.status(400).json({
         message: `Status tidak dapat diubah dari ${online.status} ke ${status}. Status yang sudah maju tidak dapat dikembalikan.`,
       });
@@ -497,16 +497,16 @@ router.patch('/:id/status', authenticate, async (req, res) => {
 
     const updates = { status };
     if (status === 'DIBATALKAN') {
+      if (!['DEV', 'SUPER_ADMIN', 'ADMIN', 'TEST'].includes(req.user.role)) return res.status(403).json({ message: 'Akses ditolak.' });
+      if (!['DIPROSES', 'DIKIRIM', 'SELESAI'].includes(online.status)) return res.status(400).json({ message: 'Pesanan retur tidak dapat dibatalkan; gunakan proses retur/refund.' });
+      const reason = String(req.body.alasan_batal || '').trim();
+      if (reason.length < 5) return res.status(400).json({ message: 'Alasan pembatalan minimal 5 karakter.' });
       await lockedSale(sequelize, PenjualanOnline, online.id, async (sale, transaction) => {
-        if (sale.status !== 'DIPROSES') throw fail('Status order sudah berubah; muat ulang data', 409);
-        const where = { penjualan_online_id: sale.id };
-        for (const Model of [InvoiceOnline, PembayaranOnline, ReturOnline, SuratJalanOnline]) {
-          if (await Model.findOne({ where, transaction })) throw fail('Order memiliki transaksi/dokumen. Gunakan retur/refund; riwayat tetap dipertahankan.', 409);
-        }
-        await sale.update({ status }, { transaction });
+        if (sale.status === 'DIBATALKAN') throw fail('Status Dibatalkan bersifat permanen.', 409);
+        await sale.update({ status, alasan_batal: reason, dibatalkan_pada: new Date(), dibatalkan_oleh: req.user.id }, { transaction });
       });
       emitDataUpdated('penjualan-online-list', { updatedBy: req.user.id });
-      return res.json({ message: 'Order dibatalkan; riwayat dipertahankan', status });
+      return res.json({ message: 'Order dibatalkan; dokumen dan nomor tetap tersimpan, transaksi dikeluarkan dari laporan keuangan.', status });
     }
     if (status === 'DIKIRIM') {
       const invoicePrinted = await InvoiceOnline.findOne({ where: { penjualan_online_id: online.id, printed_at: { [Op.ne]: null } } });

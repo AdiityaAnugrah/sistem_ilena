@@ -4,6 +4,7 @@ const { createInvoiceBasis } = require('../../utils/invoiceBasis');
 const { buildFinanceWorkspace } = require('../../utils/financeWorkspace');
 const { replayPayment } = require('../../utils/paymentRequest');
 const { buildOnlineJournal } = require('../../utils/onlineJournal');
+const { Op } = require('sequelize');
 const { assertUnposted } = require('../../utils/postedFinance');
 
 test('Lunarea invoices are read from shared offline documents but posted to an isolated revenue account', async () => {
@@ -46,6 +47,38 @@ test('Lunarea revenue and returns are registered as named chart accounts', async
     expect.objectContaining({ code: '4104', name: 'Penjualan Lunarea' }),
     expect.objectContaining({ code: '4204', name: 'Retur Penjualan Lunarea' }),
   ]));
+});
+
+test('cancelled sales are excluded from finance reads while document registries can retain their numbers', async () => {
+  const m = models(), parentWhere = [];
+  m.Invoice.findAll = async options => { parentWhere.push(options.include[0].where); return []; };
+  await createInvoiceBasis(m).load({ source: 'OFFLINE' });
+  expect(parentWhere[0].status).toEqual({ [Op.ne]: 'DIBATALKAN' });
+  await createInvoiceBasis(m).load({ source: 'OFFLINE', includeCancelled: true });
+  expect(parentWhere[1].status).toBeUndefined();
+});
+
+test('cancelled online transactions retain their document records but emit no finance journal lines', () => {
+  const line = (account_code, debit = 0, kredit = 0) => ({ account_code, debit, kredit });
+  const sale = { id: 8, status: 'DIBATALKAN', items: [{ subtotal: 500 }] };
+  const invoice = { id: 8, penjualan_online_id: 8, tanggal: '2026-12-01', penjualan: sale };
+  const payment = { id: 9, penjualan_online_id: 8, tanggal: '2026-12-02', jumlah: 500, penjualan: sale };
+  expect(buildOnlineJournal([invoice], [payment], [], line)).toEqual([]);
+  expect(buildOnlineJournal([invoice], [payment], [], line, [], { includeCancelled: true }).length).toBeGreaterThan(0);
+});
+
+test.each(['OFFLINE', 'LUNAREA'])('%s cancellation keeps the numbered sale row and records the reason', async source => {
+  const m = models(); let saved;
+  const sale = { id: 55, tipe: 'PENJUALAN', status: 'ACTIVE', update: async values => { saved = values; } };
+  m.PenjualanOffline.findByPk = async () => sale;
+  const router = route('penjualanOffline', m);
+  const layer = router.stack.find(row => row.route?.path === '/:id/status' && row.route.methods.patch);
+  const handler = layer.route.stack.at(-1).handle;
+  const req = { baseUrl: `/api/penjualan-${source.toLowerCase()}`, params: { id: 55 }, user: { role: 'ADMIN', id: 3 }, body: { status: 'DIBATALKAN', alasan_batal: 'Transaksi dibatalkan' }, ip: 'fixture' };
+  const res = { code: 200, status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
+  await handler(req, res);
+  expect(res.code).toBe(200);
+  expect(saved).toMatchObject({ status: 'DIBATALKAN', alasan_batal: 'Transaksi dibatalkan', dibatalkan_oleh: 3 });
 });
 
 test('Lunarea route keeps TEST users inside test rows and blocks cross-source/production IDs', async () => {

@@ -96,14 +96,14 @@ router.get('/semua', authenticate, async (req, res) => {
       onlineReplacements.push(faktur);
     }
 
-    const invoiceData = await invoiceBasis.load({ source: sumber || '', includeLunarea: !sumber, isTest, to: tanggal_sampai, scope: { faktur } });
+    const invoiceData = await invoiceBasis.load({ source: sumber || '', includeLunarea: !sumber, includeCancelled: true, isTest, to: tanggal_sampai, scope: { faktur } });
     const invoiceRows = invoiceProjects(invoiceData, { from: tanggal_dari, to: tanggal_sampai }).filter(row => {
       const sale = row.sale || {};
-      if (status && (row.sumber === 'ONLINE' ? (status === 'COMPLETED' ? sale.status !== 'SELESAI' : status === 'ACTIVE' ? !['DIPROSES', 'DIKIRIM', 'RETUR'].includes(sale.status) : true) : sale.status !== status)) return false;
+      if (status && (row.sumber === 'ONLINE' ? (status === 'COMPLETED' ? sale.status !== 'SELESAI' : status === 'ACTIVE' ? !['DIPROSES', 'DIKIRIM', 'RETUR'].includes(sale.status) : sale.status !== status) : sale.status !== status)) return false;
       if (search && ![sale.nama_customer, sale.nama_penerima, sale.nama_pelanggan, sale.no_po, sale.id_pesanan, sale.no_hp].filter(Boolean).join(' ').toLowerCase().includes(String(search).toLowerCase())) return false;
       return true;
     });
-    const totalInvoiceNet = invoiceRows.reduce((sum, row) => sum + row.net, 0);
+    const totalInvoiceNet = invoiceRows.filter(row => row.sale?.status !== 'DIBATALKAN').reduce((sum, row) => sum + row.net, 0);
 
     // Restrict the registry to projects represented by invoice/credit events in
     // the selected invoice period; an unbilled draft remains in its source module.

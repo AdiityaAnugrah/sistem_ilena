@@ -8,7 +8,7 @@ import {
   TableHead, TableRow, TextField, InputAdornment, MenuItem, Select,
   FormControl, CircularProgress, Pagination, Chip, IconButton, Button,
 } from '@mui/material';
-import { Search, FileText, RefreshCw, ArrowUpRight, Building2, Globe2, Store } from 'lucide-react';
+import { Search, FileText, RefreshCw, ArrowUpRight, Building2, Globe2, Store, type LucideIcon } from 'lucide-react';
 
 const TIPE_CONFIG: Record<string, { label: string; bg: string; color: string; border: string }> = {
   'Surat Jalan': { label: 'Surat Jalan', bg: '#eff6ff', color: '#2563eb', border: '#bfdbfe' },
@@ -33,6 +33,7 @@ interface SuratRow {
   nama_penerima: string;
   tanggal: string;
   penjualan_id: number;
+  status?: string | null;
 }
 
 function tipeStyle(tipe: string) {
@@ -251,6 +252,7 @@ export default function SemuaSuratPage() {
                     </div>
                     <div className="mt-4 flex flex-wrap items-center gap-2">
                       <Chip label={tipe.label} size="small" sx={tipe.sx} />
+                      {row.status === 'DIBATALKAN' && <Chip label="BATAL" size="small" color="error" />}
                       <span className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-slate-200 px-3 text-sm font-black text-slate-700">
                         Buka Detail <ArrowUpRight size={13} />
                       </span>
@@ -308,7 +310,7 @@ export default function SemuaSuratPage() {
                         </Box>
                       </Box>
                     </TableCell>
-                    <TableCell><Chip label={tipe.label} size="small" sx={tipe.sx} /></TableCell>
+                    <TableCell><Box sx={{ display: 'flex', gap: 0.75 }}><Chip label={tipe.label} size="small" sx={tipe.sx} />{row.status === 'DIBATALKAN' && <Chip label="BATAL" size="small" color="error" />}</Box></TableCell>
                     <TableCell>
                       <Chip icon={<SourceIcon size={13} />} label={source.label} size="small" sx={source.sx} />
                     </TableCell>

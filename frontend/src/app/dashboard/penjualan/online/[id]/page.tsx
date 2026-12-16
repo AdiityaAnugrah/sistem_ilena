@@ -124,12 +124,14 @@ export default function PenjualanOnlineDetail() {
 
   const updateStatus = async () => {
     if (!statusTarget) return;
+    const alasan_batal = statusTarget === 'DIBATALKAN' ? window.prompt('Alasan pembatalan (minimal 5 karakter):') : null;
+    if (statusTarget === 'DIBATALKAN' && (alasan_batal === null || alasan_batal.trim().length < 5)) return toast.error('Alasan pembatalan minimal 5 karakter.');
     if (statusTarget === 'SELESAI' && pendapatanBersih.trim() === '') return toast.error('Pendapatan bersih wajib diisi');
     if (statusTarget === 'SELESAI' && data && Number(pendapatanBersih) > Number(data.total_tagihan)) return toast.error(`Pendapatan bersih maksimal ${formatRupiah(data.total_tagihan)}`);
     setSaving(true);
     try {
-      await api.patch(`/penjualan-online/${id}/status`, { status: statusTarget, ...(statusTarget === 'SELESAI' ? { pendapatan_bersih: Number(pendapatanBersih) } : {}) });
-      toast.success(statusTarget === 'SELESAI' ? 'Pesanan selesai dan pendapatan bersih tersimpan' : `Status diubah ke ${statusTarget}`);
+      await api.patch(`/penjualan-online/${id}/status`, { status: statusTarget, ...(statusTarget === 'SELESAI' ? { pendapatan_bersih: Number(pendapatanBersih) } : {}), ...(statusTarget === 'DIBATALKAN' ? { alasan_batal } : {}) });
+      toast.success(statusTarget === 'SELESAI' ? 'Pesanan selesai dan pendapatan bersih tersimpan' : statusTarget === 'DIBATALKAN' ? 'Pesanan dibatalkan; nomor dan dokumen tetap tersimpan.' : `Status diubah ke ${statusTarget}`);
       setStatusTarget(null); setPendapatanBersih(''); void fetchData();
     } catch (e) { toast.error((e as ApiError).response?.data?.message || 'Gagal update status'); }
     finally { setSaving(false); }
@@ -208,8 +210,9 @@ export default function PenjualanOnlineDetail() {
     </div>
 
     <div className="flex flex-wrap justify-end gap-2">
-      {data.status === 'DIPROSES' && <><Button disabled={saving || !invoiceSudahDicetak} onClick={() => setStatusTarget('DIKIRIM')} className="rounded-xl bg-red-600 font-bold hover:bg-red-700"><Truck className="mr-2 h-4 w-4"/>Ubah ke DIKIRIM</Button><Button disabled={saving} variant="outline" onClick={() => setStatusTarget('DIBATALKAN')} className="rounded-xl font-bold"><XCircle className="mr-2 h-4 w-4"/>Batalkan</Button></>}
+      {data.status === 'DIPROSES' && <Button disabled={saving || !invoiceSudahDicetak} onClick={() => setStatusTarget('DIKIRIM')} className="rounded-xl bg-red-600 font-bold hover:bg-red-700"><Truck className="mr-2 h-4 w-4"/>Ubah ke DIKIRIM</Button>}
       {data.status === 'DIKIRIM' && <Button disabled={saving || !suratJalan} onClick={() => setStatusTarget('SELESAI')} className="rounded-xl bg-emerald-600 font-bold hover:bg-emerald-700"><CheckCircle2 className="mr-2 h-4 w-4"/>Selesaikan Pesanan</Button>}
+      {!['DIBATALKAN', 'RETUR'].includes(data.status) && <Button disabled={saving} variant="outline" onClick={() => setStatusTarget('DIBATALKAN')} className="rounded-xl font-bold"><XCircle className="mr-2 h-4 w-4"/>Batalkan</Button>}
     </div>
 
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

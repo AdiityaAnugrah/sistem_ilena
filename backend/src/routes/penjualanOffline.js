@@ -111,7 +111,11 @@ const authenticateScoped = (req, res, next) => authenticateRequest(req, res, () 
     if (display_id) return PenjualanOffline.findOne({ where: { ...where, id: display_id } });
     return true;
   };
-  check().then(sale => sale ? next() : res.status(404).json({ message: 'Data tidak ditemukan pada sumber atau mode ini' })).catch(next);
+  check().then(sale => {
+    if (!sale) return res.status(404).json({ message: 'Data tidak ditemukan pada sumber atau mode ini' });
+    if (req.method !== 'GET' && sale.status === 'DIBATALKAN') return res.status(409).json({ message: 'Penjualan sudah dibatalkan; dokumen dan nomor tetap tersimpan sebagai riwayat.' });
+    next();
+  }).catch(next);
 });
 
 const money = (value) => Math.round(Number(value || 0));
@@ -1110,9 +1114,14 @@ router.patch('/:id/status', authenticateScoped, async (req, res) => {
     if (!penjualan) return res.status(404).json({ message: 'Data tidak ditemukan' });
 
     const { status } = req.body;
-    if (!['DRAFT', 'ACTIVE', 'COMPLETED'].includes(status)) {
-      return res.status(400).json({ message: 'Status tidak valid. Gunakan DRAFT, ACTIVE, atau COMPLETED.' });
+    if (!['DRAFT', 'ACTIVE', 'COMPLETED', 'DIBATALKAN'].includes(status)) {
+      return res.status(400).json({ message: 'Status tidak valid. Gunakan DRAFT, ACTIVE, COMPLETED, atau DIBATALKAN.' });
     }
+    if (status === 'DIBATALKAN' && String(req.body.alasan_batal || '').trim().length < 5) {
+      return res.status(400).json({ message: 'Alasan pembatalan minimal 5 karakter.' });
+    }
+    if (status === 'DIBATALKAN' && penjualan.tipe !== 'PENJUALAN') return res.status(400).json({ message: 'Data DISPLAY harus diproses menjadi penjualan sebelum dibatalkan.' });
+    if (penjualan.status === 'DIBATALKAN') return res.status(409).json({ message: 'Status Dibatalkan bersifat permanen.' });
     if (status === 'COMPLETED' && penjualan.tipe === 'PENJUALAN') {
       const withPayment = await PenjualanOffline.findByPk(req.params.id, {
         include: [
@@ -1128,9 +1137,11 @@ router.patch('/:id/status', authenticateScoped, async (req, res) => {
       }
     }
 
-    await penjualan.update({ status });
+    await penjualan.update(status === 'DIBATALKAN'
+      ? { status, alasan_batal: String(req.body.alasan_batal).trim(), dibatalkan_pada: new Date(), dibatalkan_oleh: req.user.id }
+      : { status });
     const { logAction } = require('../middleware/logger');
-    await logAction(req.user.id, 'UPDATE_STATUS_OFFLINE', `Status penjualan offline #${penjualan.id} → ${status}`, req.ip);
+    await logAction(req.user.id, status === 'DIBATALKAN' ? 'BATALKAN_PENJUALAN' : 'UPDATE_STATUS_OFFLINE', `Status penjualan ${requestSource(req)} #${penjualan.id} → ${status}${status === 'DIBATALKAN' ? `; alasan: ${req.body.alasan_batal}` : ''}`, req.ip);
     emitDataUpdated(`penjualan-${requestSource(req).toLowerCase()}:${penjualan.id}`, { updatedBy: req.user.id });
     emitDataUpdated(requestSource(req) === 'LUNAREA' ? 'penjualan-lunarea-list' : 'penjualan-offline-list', { updatedBy: req.user.id });
 

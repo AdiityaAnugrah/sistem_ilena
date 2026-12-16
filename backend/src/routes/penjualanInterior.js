@@ -80,6 +80,7 @@ async function recalculateStatusInterior(penjualanId) {
     InvoiceInterior.count({ where: { penjualan_interior_id: penjualanId } }),
   ]);
   if (!penjualan) return;
+  if (penjualan.status === 'DIBATALKAN') return;
 
   const hasActivity = proformaCount > 0 || sjCount > 0 || invoiceCount > 0 || pembayarans.length > 0;
   if (!hasActivity) {
@@ -119,6 +120,15 @@ const fullInclude = [
   { model: InvoiceInterior, as: 'invoices' },
   { model: SuratPengantarInterior, as: 'suratPengantars', include: [{ model: SuratPengantarInteriorItem, as: 'items' }] },
 ];
+
+async function ensureNotCancelled(req, res, next) {
+  try {
+    const sale = await PenjualanInterior.findByPk(req.params.id, { attributes: ['id', 'status'] });
+    if (!sale) return res.status(404).json({ message: 'Data penjualan tidak ditemukan' });
+    if (sale.status === 'DIBATALKAN') return res.status(409).json({ message: 'Penjualan sudah dibatalkan; dokumen dan nomor tetap tersimpan sebagai riwayat.' });
+    next();
+  } catch (error) { next(error); }
+}
 
 // POST /api/penjualan-interior
 router.post('/', authenticate, async (req, res) => {
@@ -293,6 +303,22 @@ router.get('/', authenticate, async (req, res) => {
   }
 });
 
+router.patch('/:id/status', authenticate, async (req, res) => {
+  try {
+    if (!['DEV', 'SUPER_ADMIN', 'ADMIN', 'TEST'].includes(req.user.role)) return res.status(403).json({ message: 'Akses ditolak.' });
+    const alasan = String(req.body.alasan_batal || '').trim();
+    if (alasan.length < 5) return res.status(400).json({ message: 'Alasan pembatalan minimal 5 karakter.' });
+    await lockedSale(sequelize, PenjualanInterior, req.params.id, async (sale, transaction) => {
+      if (sale.status === 'DIBATALKAN') throw fail('Status Dibatalkan bersifat permanen.', 409);
+      await sale.update({ status: 'DIBATALKAN', alasan_batal: alasan, dibatalkan_pada: new Date(), dibatalkan_oleh: req.user.id }, { transaction });
+    });
+    await logAction(req.user.id, 'BATALKAN_PENJUALAN', `Penjualan INTERIOR #${req.params.id}; alasan: ${alasan}`, req.ip);
+    emitDataUpdated('penjualan-interior-list', { updatedBy: req.user.id });
+    emitDataUpdated(`penjualan-interior:${req.params.id}`, { updatedBy: req.user.id });
+    return res.json({ message: 'Penjualan dibatalkan; nomor dan dokumen tetap tersimpan, nilai dikeluarkan dari laporan keuangan.', status: 'DIBATALKAN' });
+  } catch (error) { return res.status(error.status || 500).json({ message: error.message || 'Gagal membatalkan penjualan' }); }
+});
+
 router.get('/:id/rincian-invoice', authenticate, async (req, res) => {
   try {
     const { semua_periode = '0', tanggal_dari, tanggal_sampai, page = '1' } = req.query;
@@ -355,7 +381,7 @@ router.get('/:id', authenticate, async (req, res) => {
 });
 
 // POST /api/penjualan-interior/:id/proforma
-router.post('/:id/proforma', authenticate, async (req, res) => {
+router.post('/:id/proforma', authenticate, ensureNotCancelled, async (req, res) => {
   try {
     const penjualan = await PenjualanInterior.findByPk(req.params.id, {
       include: [{ model: PenjualanInteriorItem, as: 'items' }],
@@ -392,7 +418,7 @@ router.post('/:id/proforma', authenticate, async (req, res) => {
 });
 
 // PATCH /api/penjualan-interior/:id/proforma/:proformaId — update terms & catatan
-router.patch('/:id/proforma/:proformaId', authenticate, async (req, res) => {
+router.patch('/:id/proforma/:proformaId', authenticate, ensureNotCancelled, async (req, res) => {
   try {
     await lockedSale(sequelize, PenjualanInterior, req.params.id, async (_sale, transaction) => {
       const proforma = await ProformaInvoice.findOne({
@@ -449,7 +475,7 @@ async function detectPaymentFlow(penjualanId, transaction) {
 }
 
 // POST /api/penjualan-interior/:id/pembayaran
-router.post('/:id/pembayaran', authenticate, uploadBukti.single('bukti_bayar'), async (req, res) => {
+router.post('/:id/pembayaran', authenticate, ensureNotCancelled, uploadBukti.single('bukti_bayar'), async (req, res) => {
   // Lock the parent before reading payments; isolation alone does not serialize inserts.
   const transaction = await sequelize.transaction({
     isolationLevel: Transaction.ISOLATION_LEVELS.READ_COMMITTED,
@@ -626,7 +652,7 @@ router.get('/:id/pembayaran/:pembayaranId/bukti', authenticate, async (req, res)
 });
 
 // POST /api/penjualan-interior/:id/surat-jalan
-router.post('/:id/surat-jalan', authenticate, async (req, res) => {
+router.post('/:id/surat-jalan', authenticate, ensureNotCancelled, async (req, res) => {
   try {
     const penjualan = await PenjualanInterior.findByPk(req.params.id);
     if (!penjualan) return res.status(404).json({ message: 'Data tidak ditemukan' });
@@ -671,7 +697,7 @@ router.post('/:id/surat-jalan', authenticate, async (req, res) => {
 });
 
 // POST /api/penjualan-interior/:id/invoice
-router.post('/:id/invoice', authenticate, async (req, res) => {
+router.post('/:id/invoice', authenticate, ensureNotCancelled, async (req, res) => {
   try {
     const { tanggal: invTanggal, jatuh_tempo } = resolveInvoiceDates(req.body);
     const inv = await lockedSale(sequelize, PenjualanInterior, req.params.id, async (penjualan, transaction) => {
@@ -731,7 +757,7 @@ router.post('/:id/invoice', authenticate, async (req, res) => {
 });
 
 // POST /api/penjualan-interior/:id/retur-sj
-router.post('/:id/retur-sj', authenticate, async (req, res) => {
+router.post('/:id/retur-sj', authenticate, ensureNotCancelled, async (req, res) => {
   const t = await sequelize.transaction({ isolationLevel: Transaction.ISOLATION_LEVELS.READ_COMMITTED });
   try {
     const penjualan = await PenjualanInterior.findByPk(req.params.id, { transaction: t });
@@ -819,7 +845,7 @@ router.post('/:id/retur-sj', authenticate, async (req, res) => {
 });
 
 // POST /api/penjualan-interior/:id/sp-from-retur
-router.post('/:id/sp-from-retur', authenticate, async (req, res) => {
+router.post('/:id/sp-from-retur', authenticate, ensureNotCancelled, async (req, res) => {
   const t = await sequelize.transaction({ isolationLevel: Transaction.ISOLATION_LEVELS.READ_COMMITTED });
   try {
     const penjualan = await PenjualanInterior.findByPk(req.params.id, { transaction: t });
@@ -895,7 +921,7 @@ router.post('/:id/sp-from-retur', authenticate, async (req, res) => {
 });
 
 // PATCH /api/penjualan-interior/:id/identitas - edit identitas customer
-router.patch('/:id/identitas', authenticate, async (req, res) => {
+router.patch('/:id/identitas', authenticate, ensureNotCancelled, async (req, res) => {
   if (!['DEV', 'SUPER_ADMIN', 'ADMIN', 'TEST'].includes(req.user.role)) {
     return res.status(403).json({ message: 'Akses ditolak.' });
   }

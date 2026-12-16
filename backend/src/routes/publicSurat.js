@@ -28,11 +28,11 @@ router.get('/', async (req, res) => {
   try {
     const { search, page = 1, limit = 20, tipe, sumber } = req.query;
 
-    const offlineInclude = [{ model: PenjualanOffline, as: 'penjualan', attributes: ['id', 'nama_penerima', 'no_po', 'sumber', 'is_test'] }];
-    const interiorInclude = [{ model: PenjualanInterior, as: 'penjualan', attributes: ['id', 'nama_customer', 'no_po', 'is_test'] }];
-    const onlineInclude = [{ model: PenjualanOnline, as: 'penjualan', attributes: ['id', 'nama_pelanggan', 'id_pesanan', 'is_test'] }];
+    const offlineInclude = [{ model: PenjualanOffline, as: 'penjualan', attributes: ['id', 'nama_penerima', 'no_po', 'sumber', 'status', 'is_test'] }];
+    const interiorInclude = [{ model: PenjualanInterior, as: 'penjualan', attributes: ['id', 'nama_customer', 'no_po', 'status', 'is_test'] }];
+    const onlineInclude = [{ model: PenjualanOnline, as: 'penjualan', attributes: ['id', 'nama_pelanggan', 'id_pesanan', 'status', 'is_test'] }];
 
-    const spSubOffInclude = [{ model: SuratPengantar, as: 'suratPengantar', attributes: ['id', 'tanggal', 'penjualan_offline_id'], include: [{ model: PenjualanOffline, as: 'penjualan', attributes: ['id', 'nama_penerima', 'no_po', 'sumber', 'is_test'] }] }];
+    const spSubOffInclude = [{ model: SuratPengantar, as: 'suratPengantar', attributes: ['id', 'tanggal', 'penjualan_offline_id'], include: [{ model: PenjualanOffline, as: 'penjualan', attributes: ['id', 'nama_penerima', 'no_po', 'sumber', 'status', 'is_test'] }] }];
 
     const [sjOff, invOff, spOff, sjInt, invInt, proforma, spInt, spSubOff, subInv, sjOnline, invOnline] = await Promise.all([
       SuratJalan.findAll({ include: offlineInclude, order: [['tanggal', 'DESC']] }),
@@ -54,6 +54,7 @@ router.get('/', async (req, res) => {
       nama_penerima: nama || '-',
       no_po: noPo || null,
       tanggal: r.tanggal,
+      status: r.penjualan?.status || r.suratPengantar?.penjualan?.status || null,
     });
 
     const combined = [
@@ -66,6 +67,7 @@ router.get('/', async (req, res) => {
         nama_penerima: r.suratPengantar?.penjualan?.nama_penerima || '-',
         no_po: r.suratPengantar?.penjualan?.no_po || null,
         tanggal: r.suratPengantar?.tanggal,
+        status: r.suratPengantar?.penjualan?.status || null,
       })),
       ...sjOff.filter(r => !r.penjualan?.is_test && r.penjualan?.sumber === 'LUNAREA').map(r => row(r, r.nomor_surat, 'Surat Jalan', 'LUNAREA', r.penjualan_offline_id, r.penjualan?.nama_penerima, r.penjualan?.no_po)),
       ...invOff.filter(r => !r.penjualan?.is_test && r.penjualan?.sumber === 'LUNAREA').map(r => row(r, r.nomor_invoice, 'Invoice', 'LUNAREA', r.penjualan_offline_id, r.penjualan?.nama_penerima, r.penjualan?.no_po)),
@@ -76,6 +78,7 @@ router.get('/', async (req, res) => {
         nama_penerima: r.suratPengantar?.penjualan?.nama_penerima || '-',
         no_po: r.suratPengantar?.penjualan?.no_po || null,
         tanggal: r.suratPengantar?.tanggal,
+        status: r.suratPengantar?.penjualan?.status || null,
       })),
       ...sjInt.filter(r => !r.penjualan?.is_test).map(r => row(r, r.nomor_surat, 'Surat Jalan', 'INTERIOR', r.penjualan_interior_id, r.penjualan?.nama_customer, r.penjualan?.no_po)),
       ...invInt.filter(r => !r.penjualan?.is_test).map(r => row(r, r.nomor_invoice, 'Invoice', 'INTERIOR', r.penjualan_interior_id, r.penjualan?.nama_customer, r.penjualan?.no_po)),
