@@ -72,6 +72,24 @@ describe('Non-faktur Proforma column visibility', () => {
     expect(tbody).toContain('BIAYA KIRIM');
     expect(tbody).toContain('belum terbayar');
     expect(tbody).toContain('terbayar tanggal');
-    expect(tbody).toContain('SISA');
+    expect(tbody).toContain('Jumlah yang masih harus dibayar');
+  });
+  test('hides Pelunasan Akhir rows while including its payment in the remaining balance', () => {
+    const html = generateHTMLProforma({
+      ...doc,
+      terms: JSON.stringify([{ tipe: 'DP', jumlah: 10000 }, { tipe: 'PELUNASAN_AKHIR', jumlah: 20015 }]),
+      penjualan: {
+        ...sale, faktur: 'NON FAKTUR', pakai_ppn: 0,
+        pembayarans: [
+          { tipe: 'DP', jumlah: 10000, tanggal: '2026-11-09' },
+          { tipe: 'PELUNASAN_AKHIR', jumlah: 5000, tanggal: '2026-11-10' },
+        ],
+      },
+    });
+    const tbody = html.match(/<tbody>([\s\S]*?)<\/tbody>/)[1];
+    expect(tbody).not.toContain('PELUNASAN AKHIR');
+    expect(tbody).not.toContain('Pelunasan Akhir');
+    expect(tbody).toContain('Jumlah yang masih harus dibayar');
+    expect(tbody).toContain('Rp 15.015');
   });
 });

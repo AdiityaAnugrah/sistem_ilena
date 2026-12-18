@@ -1694,6 +1694,7 @@ const generateHTMLProforma = (inv) => {
     const tipePayCounter = {};
     pembayarans.forEach(p => {
       const tipe = p.tipe || 'DP';
+      if (tipe === 'PELUNASAN_AKHIR') return;
       if (!tipePayCounter[tipe]) tipePayCounter[tipe] = 0;
       tipePayCounter[tipe]++;
 
@@ -1718,6 +1719,7 @@ const generateHTMLProforma = (inv) => {
 
     terms.forEach(term => {
       const tipe = term.tipe || 'DP';
+      if (tipe === 'PELUNASAN_AKHIR') return;
       if (!tipeMatchCount[tipe]) tipeMatchCount[tipe] = 0;
       const matchedPayment = (paymentsByTipe[tipe] || [])[tipeMatchCount[tipe]] || null;
       tipeMatchCount[tipe]++;
@@ -1746,7 +1748,7 @@ const generateHTMLProforma = (inv) => {
     const sisa = grandTotal - totalPaid;
     termRows += `
       <tr style="background:#fef2f2;">
-          <td colspan="${labelColspan}" style="font-size:11.5px;font-weight:700;color:#dc2626;">SISA</td>
+          <td colspan="${labelColspan}" style="font-size:11.5px;font-weight:700;color:#dc2626;">Jumlah yang masih harus dibayar</td>
           <td class="num fw-bold" style="font-size:11.5px;color:#dc2626;">${formatRupiah(Math.max(0, sisa))}</td>
       </tr>`;
 
