@@ -1,5 +1,5 @@
 const { isNonFaktur, documentNumber, documentPresentation } = require('../documentIdentity');
-const { generateHTMLInvoice, generateHTMLProforma, generateHTMLSubInvoice } = require('../htmlGenerator');
+const { generateHTMLInvoice, generateHTMLProforma, generateHTMLSubInvoice, generateHTMLSuratJalan } = require('../htmlGenerator');
 const { invoiceFixture } = require('../../../tests/invoiceFixture.cjs');
 const path = require('path');
 
@@ -24,6 +24,29 @@ test('only exact company segments change; stored data and unknown status remain 
   expect(documentNumber(null, doc.penjualan)).toBeNull();
   expect(documentPresentation(data('FAKTUR')).nomor_invoice).toContain('/CBM/');
   expect(isNonFaktur({ pakai_ppn: 0 })).toBe(false);
+});
+
+test.each(['NON_FAKTUR', 'FAKTUR'])('Surat Jalan brand identity follows document type: %s', faktur => {
+  const html = generateHTMLSuratJalan({
+    nomor_surat: '0035/SJ/CBM/12/2026',
+    tanggal: '2026-12-01',
+    penjualan: sale(faktur),
+  });
+  if (faktur === 'NON_FAKTUR') {
+    expect(html).not.toContain('CV.CATUR BHAKTI MANDIRI');
+    expect(html).not.toContain('Kawasan Industri BSB');
+    expect(html).not.toContain('Ilena Furniture');
+    expect(html).not.toContain('alt="Logo"');
+    expect(html).not.toContain('alt="Stempel"');
+  } else {
+    expect(html).toContain('CV.CATUR BHAKTI MANDIRI');
+    expect(html).toContain('Kawasan Industri BSB');
+    expect(html).toContain('Ilena Furniture');
+    expect(html).toContain('alt="Logo"');
+    expect(html).toContain('alt="Stempel"');
+  }
+  expect(html).toContain('SURAT JALAN NO. 0035/SJ/CBM/12/2026');
+  expect(html).toContain('Customer');
 });
 
 test.each(['FAKTUR', 'NON_FAKTUR'])('Lunarea invoice keeps the correct transfer account for %s', faktur => {

@@ -586,6 +586,7 @@ const generateHTMLSuratJalan = (sj) => {
   const penjualan = sj.penjualan || {};
   const items = penjualan.items || [];
   const isOnline = sj.online_document === true;
+  const hideIdentity = isNonFaktur(penjualan);
   
   // Tanggal format: Kendal, 10 Maret 2026
   const tanggalFormat = dayjs(sj.tanggal).format('DD MMMM YYYY');
@@ -652,7 +653,7 @@ const generateHTMLSuratJalan = (sj) => {
 <head>
     <meta charset="UTF-8">
     <meta content="width=device-width, initial-scale=1" name="viewport">
-    <title>Surat Jalan - ${sj.nomor_surat} | Ilena Furniture</title>
+    <title>Surat Jalan - ${sj.nomor_surat}${hideIdentity ? '' : ' | Ilena Furniture'}</title>
 
     <!-- Bootstrap -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.1/dist/css/bootstrap.min.css" rel="stylesheet" crossorigin="anonymous">
@@ -851,7 +852,7 @@ const generateHTMLSuratJalan = (sj) => {
     ${TOOLBAR_HTML_FULL}
     <div class="page">
         ${SIG_OVERLAY_HTML}
-        <!-- Header -->
+        ${hideIdentity ? '' : `<!-- Header -->
         <div class="d-flex justify-content-between my-4">
             <div style="flex:1;" class="d-flex align-items-between gap-2">
                 <div class="d-flex gap-4 justify-content-start">
@@ -864,7 +865,7 @@ const generateHTMLSuratJalan = (sj) => {
                     </div>
                 </div>
             </div>
-        </div>
+        </div>`}
         
         <div class="d-flex justify-content-between align-items-end mb-4">
             <div style="flex:1">
@@ -905,8 +906,8 @@ const generateHTMLSuratJalan = (sj) => {
                 <div class="sig-box">
                     <p class="m-0 sig-title">Dibuat Oleh :</p>
                     <div class="sig-body">
-                        <img src="${LOGO_STAMP}" alt="Stempel" class="sig-stamp">
-                        <img src="${LOGO_STAMP}" alt="" class="sig-stamp-rough">
+                        ${hideIdentity ? '' : `<img src="${LOGO_STAMP}" alt="Stempel" class="sig-stamp">
+                        <img src="${LOGO_STAMP}" alt="" class="sig-stamp-rough">`}
                     </div>
                     <div class="sig-footer">Admin</div>
                     <p class="m-0 sig-name sig-line">____________________</p>
