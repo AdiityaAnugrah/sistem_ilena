@@ -58,7 +58,8 @@ test.each(['FAKTUR', 'NON_FAKTUR'])('Lunarea invoice keeps the correct transfer 
     expect(html).not.toContain('BCA 8715898787');
   } else {
     expect(html).toContain('Bank PERMATA');
-    expect(html).toContain('A.n EL LIE PURNAMA');
+    expect(html).toContain('Bank PERMATA 4119915657 a.n. EL LIE PURNAMA');
+    expect(html).not.toContain('A.c');
     expect(html).toContain('4119915657');
     expect(html).not.toContain('BCA 8715883488');
     expect(html).not.toContain('003401001574304');
