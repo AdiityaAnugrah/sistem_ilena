@@ -57,9 +57,32 @@ test.each(['FAKTUR', 'NON_FAKTUR'])('Lunarea invoice keeps the correct transfer 
     expect(html).toContain('CV Catur Bhakti Mandiri');
     expect(html).not.toContain('BCA 8715898787');
   } else {
-    expect(html).toContain('BCA 8715883488 a.n. EL LIE PURNAMA');
+    expect(html).toContain('Bank PERMATA');
+    expect(html).toContain('A.n EL LIE PURNAMA');
+    expect(html).toContain('4119915657');
+    expect(html).not.toContain('BCA 8715883488');
     expect(html).not.toContain('003401001574304');
   }
+});
+
+test.each([['INV', generateHTMLInvoice], ['SJ', generateHTMLSuratJalan]])('%s NF removes ILENA from product details only', (label, render) => {
+  const createDoc = faktur => {
+    const product = {
+      kode_barang: 'ILENA-KD-01', nama_barang: 'ILENA Sofa', varian_nama: 'ILENA Walnut',
+      qty: 1, harga_satuan: 500, subtotal: 500,
+    };
+    return label === 'INV'
+      ? { ...data(faktur), penjualan: { ...sale(faktur), items: [product] } }
+      : { nomor_surat: '0035/SJ/CBM/12/2026', tanggal: '2026-12-01', penjualan: { ...sale(faktur), items: [product] } };
+  };
+  const nfHtml = render(createDoc('NON_FAKTUR'));
+  const fakturHtml = render(createDoc('FAKTUR'));
+  const productRows = html => html.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] || html;
+  expect(productRows(nfHtml)).not.toContain('ILENA');
+  expect(productRows(nfHtml)).toContain('KD-01');
+  expect(productRows(nfHtml)).toContain('SOFA');
+  expect(productRows(fakturHtml)).toContain('ILENA-KD-01');
+  expect(productRows(fakturHtml)).toContain('ILENA SOFA');
 });
 
 test('Lunarea invoice prints manual variant, cm dimensions, and kg weight', () => {

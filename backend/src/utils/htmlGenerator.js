@@ -606,11 +606,13 @@ const generateHTMLSuratJalan = (sj) => {
   // Rows for items
   const itemRows = items.map((item, index) => {
     const baseId = item.barang?.id || item.barang_id;
-    const kode = item.kode_barang || (item.nama_barang ? '' : item.varian_id ? `${baseId}${item.varian_id}` : baseId);
-    const namaDasar = (item.nama_barang || item.barang?.nama || '-').toUpperCase();
+    const kodeRaw = item.kode_barang || (item.nama_barang ? '' : item.varian_id ? `${baseId}${item.varian_id}` : baseId);
+    const kode = productDisplayText(kodeRaw, hideIdentity) || '-';
+    const namaDasar = (productDisplayText(item.nama_barang || item.barang?.nama || '-', hideIdentity) || '-').toUpperCase();
     const diskon = item.diskon || 0;
-    const warnaHtml = item.varian_nama?.trim()
-      ? `<span style="font-size:10px; color:var(--muted); font-style:italic;">(${item.varian_nama.trim().toUpperCase()})</span>`
+    const varianNama = productDisplayText(item.varian_nama, hideIdentity);
+    const warnaHtml = varianNama.trim()
+      ? `<span style="font-size:10px; color:var(--muted); font-style:italic;">(${varianNama.trim().toUpperCase()})</span>`
       : '';
     const isSpesial = !isOnline && diskon !== 0;
     const spesialHtml = isSpesial
@@ -1306,6 +1308,12 @@ function interiorCostRows(costs, labelColspan = 5) {
     .map(([label, amount]) => `<tr><td colspan="${labelColspan}" class="fw-semibold" style="font-size:11.5px;">${label}</td><td class="num fw-semibold" style="font-size:11.5px;">${formatRupiah(amount)}</td></tr>`).join('');
 }
 
+function productDisplayText(value, removeIlena = false) {
+  const text = String(value ?? '');
+  if (!removeIlena) return text;
+  return text.replace(/ILENA/gi, '').replace(/\s+/g, ' ').replace(/^[\s\-_/]+|[\s\-_/]+$/g, '').replace(/([\-_/]){2,}/g, '$1').trim();
+}
+
 const generateHTMLInvoice = (inv) => {
   inv = documentPresentation(inv);
   const hideIdentity = isNonFaktur(inv.penjualan);
@@ -1332,11 +1340,13 @@ const generateHTMLInvoice = (inv) => {
 
   const itemRows = items.map((item, index) => {
     const baseId = item.barang?.id || item.barang_id;
-    const kode = item.kode_barang || (item.nama_barang ? '' : item.varian_id ? `${baseId}${item.varian_id}` : baseId);
-    const namaDasar = (item.nama_barang || item.barang?.nama || '-').toUpperCase();
+    const kodeRaw = item.kode_barang || (item.nama_barang ? '' : item.varian_id ? `${baseId}${item.varian_id}` : baseId);
+    const kode = productDisplayText(kodeRaw, hideIdentity) || '-';
+    const namaDasar = (productDisplayText(item.nama_barang || item.barang?.nama || '-', hideIdentity) || '-').toUpperCase();
     const diskon = item.diskon || 0;
-    const warnaHtml = item.varian_nama?.trim()
-      ? `<span style="font-size:10.5px; color:#6b7280; font-style:italic;">(${item.varian_nama.trim().toUpperCase()})</span>`
+    const varianNama = productDisplayText(item.varian_nama, hideIdentity);
+    const warnaHtml = varianNama.trim()
+      ? `<span style="font-size:10.5px; color:#6b7280; font-style:italic;">(${varianNama.trim().toUpperCase()})</span>`
       : '';
     const isSpesial = !isOnline && diskon !== 0;
     const spesialHtml = isSpesial
@@ -1382,7 +1392,7 @@ const generateHTMLInvoice = (inv) => {
   const grandTotal = Math.max(0, totalInvoice + ppnAmount + ongkir + biayaLain + costs.total - diskonOrder);
 
   const bankFaktur = "BCA 8715898787 a.n. CATUR BHAKTI MANDIRI";
-  const bankNonFaktur = "BCA 8715883488 a.n. EL LIE PURNAMA";
+  const bankNonFaktur = "Bank PERMATA · A.n EL LIE PURNAMA · A.c 4119915657";
   const rekeningHtml = penjualan.sumber === 'LUNAREA' && penjualan.faktur === 'FAKTUR'
     ? 'Bank BRI · 003401001574304 · a.n. CV Catur Bhakti Mandiri'
     : (penjualan.faktur === 'FAKTUR') ? bankFaktur : bankNonFaktur;
