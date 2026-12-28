@@ -20,7 +20,9 @@ async function migrateFinanceSource(db, apply = false) {
     pending.push(name);
     if (apply) await db.query(`ALTER TABLE \`${table}\` ADD UNIQUE INDEX \`${name}\` (\`penjualan_${source}_id\`, request_key)`);
   }
-  return { ready: apply || pending.length === 0, pending, backfilled: 0 };
+  if (!apply || pending.length === 0) return { ready: pending.length === 0, pending, backfilled: 0 };
+  const verified = await migrateFinanceSource(db, false);
+  return { ...verified, applied: pending };
 }
 
 if (require.main === module) {

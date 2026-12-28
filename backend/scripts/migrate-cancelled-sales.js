@@ -5,7 +5,8 @@ async function migrateCancelledSales(db, apply = false) {
   for (const table of TABLES) {
     const [columns] = await db.query(`SHOW COLUMNS FROM ${table}`);
     const status = columns.find(row => row.Field === 'status');
-    if (status && !String(status.Type || '').includes('DIBATALKAN')) {
+    if (!status) throw new Error(`Kolom ${table}.status tidak ditemukan`);
+    if (!String(status.Type || '').includes('DIBATALKAN')) {
       pending.push(`${table}.status:ENUM_DIBATALKAN`);
       if (apply) await db.query(`ALTER TABLE ${table} MODIFY COLUMN status ENUM('DRAFT','ACTIVE','COMPLETED','DIBATALKAN') NOT NULL DEFAULT 'DRAFT'`);
     }
@@ -20,7 +21,9 @@ async function migrateCancelledSales(db, apply = false) {
       }
     }
   }
-  return { ready: apply || pending.length === 0, pending };
+  if (!apply || pending.length === 0) return { ready: pending.length === 0, pending };
+  const verified = await migrateCancelledSales(db, false);
+  return { ...verified, applied: pending };
 }
 
 if (require.main === module) {

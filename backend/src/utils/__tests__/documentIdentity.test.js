@@ -1,5 +1,8 @@
 const { isNonFaktur, documentNumber, documentPresentation } = require('../documentIdentity');
-const { generateHTMLInvoice, generateHTMLProforma, generateHTMLSubInvoice, generateHTMLSuratJalan } = require('../htmlGenerator');
+const {
+  generateHTMLInvoice, generateHTMLProforma, generateHTMLSubInvoice, generateHTMLSuratJalan,
+  generateHTMLSuratPengantar, generateHTMLSuratPengantarInterior,
+} = require('../htmlGenerator');
 const { invoiceFixture } = require('../../../tests/invoiceFixture.cjs');
 const path = require('path');
 
@@ -9,6 +12,26 @@ const sale = faktur => ({ faktur, nama_penerima: 'Customer', nama_customer: 'Cus
 const data = faktur => ({ nomor_invoice: 'NF0035/INV/CBM/11/2026', nomor_proforma: '0035/PRO-INV/CBM/11/2026',
   nomor_sub_invoice: 'NF0036/INV/ILENA/11/2026', tanggal: '2026-11-01',
   terms: '[{"tipe":"DP","persen":30}]', tipe: 'DP', penjualan: sale(faktur) });
+
+test.each([
+  ['Invoice', generateHTMLInvoice, () => ({ ...data('FAKTUR'), penjualan: { ...sale('FAKTUR'), status: 'DIBATALKAN' } })],
+  ['Proforma Invoice', generateHTMLProforma, () => ({ ...data('FAKTUR'), penjualan: { ...sale('FAKTUR'), status: 'DIBATALKAN' } })],
+  ['Sub-Invoice', generateHTMLSubInvoice, () => ({ ...data('FAKTUR'), penjualan: { ...sale('FAKTUR'), status: 'DIBATALKAN' } })],
+  ['Surat Jalan', generateHTMLSuratJalan, () => ({ nomor_surat: '0035/SJ/12/2026', tanggal: '2026-12-01', penjualan: { ...sale('FAKTUR'), status: 'DIBATALKAN' } })],
+  ['Surat Pengantar Offline', generateHTMLSuratPengantar, () => ({ nomor_sp: '0035/SP/12/2026', tanggal: '2026-12-01', penjualan: { ...sale('FAKTUR'), status: 'DIBATALKAN' } })],
+  ['Surat Pengantar Interior', generateHTMLSuratPengantarInterior, () => ({ nomor_surat: '0035/SP/12/2026', tanggal: '2026-12-01', items: sale('FAKTUR').items, penjualan: { ...sale('FAKTUR'), status: 'DIBATALKAN' } })],
+])('%s displays a cancellation watermark without a paid watermark', (_label, render, fixture) => {
+  const html = render(fixture());
+  expect(html).toContain('aria-label="Dokumen dibatalkan"');
+  expect(html).toContain('DIBATALKAN</p>');
+  expect(html).not.toContain('<p>LUNAS</p>');
+});
+
+test('completed Invoice keeps its LUNAS watermark', () => {
+  const html = generateHTMLInvoice({ ...data('FAKTUR'), penjualan: { ...sale('FAKTUR'), status: 'COMPLETED' } });
+  expect(html).toContain('<p>LUNAS</p>');
+  expect(html).not.toContain('aria-label="Dokumen dibatalkan"');
+});
 
 test.each(['NON_FAKTUR', 'NON FAKTUR', 'non-faktur', ' NF '])('explicit NF status: %s', status => {
   expect(isNonFaktur(sale(status))).toBe(true);
@@ -64,6 +87,18 @@ test.each(['FAKTUR', 'NON_FAKTUR'])('Lunarea invoice keeps the correct transfer 
     expect(html).not.toContain('BCA 8715883488');
     expect(html).not.toContain('003401001574304');
   }
+});
+
+test.each([
+  ['Invoice', generateHTMLInvoice],
+  ['Proforma Invoice', generateHTMLProforma],
+  ['Sub-Invoice', generateHTMLSubInvoice],
+])('%s uses the Permata account for Non-Faktur only', (label, render) => {
+  const nfHtml = render(data('NON_FAKTUR'));
+  const fakturHtml = render(data('FAKTUR'));
+  expect(nfHtml).toContain('Bank PERMATA 4119915657 a.n. EL LIE PURNAMA');
+  expect(nfHtml).not.toContain('BCA 8715883488');
+  expect(fakturHtml).toContain('BCA 8715898787 a.n. CATUR BHAKTI MANDIRI');
 });
 
 test.each([['INV', generateHTMLInvoice], ['SJ', generateHTMLSuratJalan]])('%s NF removes ILENA from product details only', (label, render) => {
@@ -206,6 +241,8 @@ test.each(['generatePDFInvoice', 'generatePDFProforma'])('%s legacy PDF identity
     const output = text.join('\n');
     expect(output.includes('CATUR BHAKTI MANDIRI')).toBe(faktur === 'FAKTUR');
     expect(output.includes('TAX-IDENTITY-123')).toBe(faktur === 'FAKTUR');
+    expect(output.includes('Bank PERMATA 4119915657 a.n. EL LIE PURNAMA')).toBe(faktur === 'NON_FAKTUR');
+    expect(output.includes('BCA 8715883488')).toBe(false);
     expect(headers['Content-Disposition'].includes('-CBM-')).toBe(faktur === 'FAKTUR');
   }
 });

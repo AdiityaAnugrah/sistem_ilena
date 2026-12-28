@@ -18,6 +18,12 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function cancelledWatermark(penjualan) {
+  return penjualan?.status === 'DIBATALKAN'
+    ? `<div role="status" aria-label="Dokumen dibatalkan" style="position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:20;"><p style="margin:0;padding:.12em .25em;border:5px solid #b31217;border-radius:12px;color:#b31217;opacity:.12;font-size:68px;font-weight:700;letter-spacing:.08em;white-space:nowrap;transform:rotate(-15deg);user-select:none;">DIBATALKAN</p></div>`
+    : '';
+}
+
 // ─── Gambar lokal → data URI (agar tidak bergantung URL eksternal) ────────────
 function loadImgBase64(filename, mime) {
   try {
@@ -854,6 +860,7 @@ const generateHTMLSuratJalan = (sj) => {
     ${TOOLBAR_HTML_FULL}
     <div class="page">
         ${SIG_OVERLAY_HTML}
+        ${cancelledWatermark(penjualan)}
         ${hideIdentity ? '' : `<!-- Header -->
         <div class="d-flex justify-content-between my-4">
             <div style="flex:1;" class="d-flex align-items-between gap-2">
@@ -1064,6 +1071,7 @@ const generateHTMLSuratPengantar = (sp) => {
     ${TOOLBAR_HTML_FULL}
     <div class="page">
         ${SIG_OVERLAY_HTML}
+        ${cancelledWatermark(penjualan)}
         <!-- Header -->
         <div class="d-flex justify-content-between my-4">
             <div style="flex:1;" class="d-flex align-items-between gap-2">
@@ -1220,6 +1228,7 @@ const generateHTMLSuratPengantarInterior = (sp) => {
     ${TOOLBAR_HTML_FULL}
     <div class="page">
         ${SIG_OVERLAY_HTML}
+        ${cancelledWatermark(penjualan)}
         <!-- Header -->
         <div class="d-flex justify-content-between my-4">
             <div style="flex:1;" class="d-flex align-items-between gap-2">
@@ -1399,7 +1408,7 @@ const generateHTMLInvoice = (inv) => {
 
   // Lunas Watermark (If Status is COMPLETED or paid)
   // We don't have exact status here, but if needed, we can show it.
-  const lunasWatermark = (isOnline || penjualan.status === 'COMPLETED') ? `
+  const lunasWatermark = penjualan.status === 'DIBATALKAN' ? cancelledWatermark(penjualan) : (isOnline || penjualan.status === 'COMPLETED') ? `
     <div class="print-lunas">
         <p>LUNAS</p>
     </div>
@@ -1629,7 +1638,7 @@ const generateHTMLProforma = (inv) => {
   const labelColspan = isFaktur ? 5 : 4;
   const bankInfo = isFaktur
     ? 'BCA 8715898787 a.n. CATUR BHAKTI MANDIRI'
-    : 'BCA 8715883488 a.n. EL LIE PURNAMA';
+    : 'Bank PERMATA 4119915657 a.n. EL LIE PURNAMA';
 
   let subtotalTotal = 0;
   const itemRows = items.map((item, index) => {
@@ -1826,6 +1835,7 @@ const generateHTMLProforma = (inv) => {
     ${TOOLBAR_HTML_FULL}
     <div class="page">
         ${SIG_OVERLAY_HTML}
+        ${cancelledWatermark(penjualan)}
 
 ${hideIdentity ? '' : `        <!-- Header perusahaan -->
         <div class="d-flex gap-4 justify-content-start mb-4">
@@ -1941,7 +1951,7 @@ const generateHTMLSubInvoice = (inv, sjNomors = []) => {
   const isFaktur = penjualan.faktur === 'FAKTUR';
   const bankInfo = isFaktur
     ? 'BCA 8715898787 a.n. CATUR BHAKTI MANDIRI'
-    : 'BCA 8715883488 a.n. EL LIE PURNAMA';
+    : 'Bank PERMATA 4119915657 a.n. EL LIE PURNAMA';
 
   const TIPE_LABEL = {
     DP: 'DP', TERMIN_1: 'Termin 1', TERMIN_2: 'Termin 2',
@@ -2049,6 +2059,7 @@ const generateHTMLSubInvoice = (inv, sjNomors = []) => {
     ${TOOLBAR_HTML_FULL}
     <div class="page">
         ${SIG_OVERLAY_HTML}
+        ${cancelledWatermark(penjualan)}
 
 ${hideIdentity ? '' : `        <!-- Header perusahaan -->
         <div class="d-flex gap-4 justify-content-start mb-4">

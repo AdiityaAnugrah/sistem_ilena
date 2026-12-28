@@ -31,7 +31,8 @@ async function runStartup(nodeEnv, connectionError) {
     module: { exports: {} },
   }, { filename: file });
   await new Promise(resolve => setImmediate(resolve));
-  return { sequelize, server, socket, logger, exit };
+  const healthCall = app.get.mock.calls.find(([route]) => route === '/api/health');
+  return { sequelize, server, socket, logger, exit, healthHandler: healthCall?.[1] };
 }
 
 describe('startup database tanpa DDL di luar development', () => {
@@ -57,5 +58,21 @@ describe('startup database tanpa DDL di luar development', () => {
     expect(state.server.listen).not.toHaveBeenCalled();
     expect(state.sequelize.query).not.toHaveBeenCalled();
     expect(state.sequelize.sync).not.toHaveBeenCalled();
+  });
+  test('health endpoint melaporkan kesiapan hanya jika koneksi database aktif', async () => {
+    const state = await runStartup('production');
+    const okResponse = { json: jest.fn(), status: jest.fn() };
+    await state.healthHandler({}, okResponse);
+    expect(okResponse.json).toHaveBeenCalledWith(expect.objectContaining({ status: 'OK' }));
+
+    state.sequelize.authenticate.mockRejectedValueOnce(new Error('db unavailable'));
+    const failedResponse = {
+      code: 200,
+      status(code) { this.code = code; return this; },
+      json: jest.fn(),
+    };
+    await state.healthHandler({}, failedResponse);
+    expect(failedResponse.code).toBe(503);
+    expect(failedResponse.json).toHaveBeenCalledWith(expect.objectContaining({ status: 'ERROR' }));
   });
 });

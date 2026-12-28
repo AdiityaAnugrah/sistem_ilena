@@ -34,7 +34,9 @@ async function migrateLunarea(db, apply = false) {
     pending.push('penjualan_offline_items.berat_kg');
     if (apply) await db.query('ALTER TABLE penjualan_offline_items ADD COLUMN berat_kg DECIMAL(10,2) NULL');
   }
-  return { ready: apply || pending.length === 0, pending };
+  if (!apply || pending.length === 0) return { ready: pending.length === 0, pending };
+  const verified = await migrateLunarea(db, false);
+  return { ...verified, applied: pending };
 }
 if (require.main === module) {
   require('dotenv').config({ path: require('path').join(__dirname, '../.env'), quiet: true });

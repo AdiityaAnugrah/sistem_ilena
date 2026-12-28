@@ -11,7 +11,7 @@ const COMPANY = {
   address2: 'Mijen, Semarang',
   city: 'Kendal',
   bank_faktur: 'BCA 8715898787 a.n. CATUR BHAKTI MANDIRI',
-  bank_non_faktur: 'BCA 8715883488 a.n. EI LIE PURNAMA',
+  bank_non_faktur: 'Bank PERMATA 4119915657 a.n. EL LIE PURNAMA',
   signer_title: 'Bagian Keuangan',
   signer_name: "Amaroh U'un Setiawan",
 };

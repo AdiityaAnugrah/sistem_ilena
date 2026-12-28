@@ -77,8 +77,15 @@ app.use('/api/integrations', require('./routes/integrations'));
 app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/dev', require('./routes/dev'));
 
-// Health check
-app.get('/api/health', (req, res) => res.json({ status: 'OK', timestamp: new Date() }));
+// Health check includes a live DB probe so deploy smoke checks catch schema/connectivity issues.
+app.get('/api/health', async (req, res) => {
+  try {
+    await sequelize.authenticate();
+    return res.json({ status: 'OK', timestamp: new Date() });
+  } catch {
+    return res.status(503).json({ status: 'ERROR', timestamp: new Date() });
+  }
+});
 
 // 404 handler
 app.use((req, res) => res.status(404).json({ message: 'Endpoint tidak ditemukan' }));
