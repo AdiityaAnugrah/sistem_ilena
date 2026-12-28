@@ -34,7 +34,7 @@ echo "[6/7] Reload frontend (graceful)..."
 pm2 reload ilena-frontend --update-env
 
 echo "[7/7] Production smoke checks..."
-curl --fail --silent --show-error --retry 10 --retry-delay 2 http://127.0.0.1:5000/api/health | grep -q '"status":"OK"'
-curl --fail --silent --show-error --retry 10 --retry-delay 2 http://127.0.0.1:3001/login >/dev/null
+curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 2 http://127.0.0.1:5000/api/health | grep -q '"status":"OK"'
+curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 2 http://127.0.0.1:3001/login >/dev/null
 
 echo "Deploy selesai. Tidak ada downtime."
